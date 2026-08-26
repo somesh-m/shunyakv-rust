@@ -17,6 +17,27 @@ pub enum CommandError {
     MalformedFrame,
 }
 
+impl CommandError {
+    pub fn to_resp_error(self) -> String {
+        match self {
+            Self::UnknownCommand { name } => format!("ERR unknown command '{name}'"),
+            Self::WrongArity {
+                name,
+                expected,
+                got,
+            } => {
+                format!(
+                    "ERR wrong number of arguments for '{name}': expected {expected}, got {got}"
+                )
+            }
+            Self::MultiKeyUnsuppored { name, key_count } => {
+                format!("ERR command '{name}' does not support multiple keys (got {key_count})")
+            }
+            Self::MalformedFrame => "ERR malformed frame".into(),
+        }
+    }
+}
+
 pub enum Ownership {
     Local,
     Remote { owner_shard: usize },
@@ -35,6 +56,7 @@ pub enum CommandKind {
     Del,
     Ping,
     Info,
+    Command,
 }
 
 impl Command {
@@ -125,6 +147,63 @@ impl Command {
                     } else {
                         Ownership::Remote { owner_shard }
                     },
+                };
+                Ok(command)
+            }
+
+            "COMMAND" => {
+                if n_args < 2 {
+                    return Err(CommandError::WrongArity {
+                        name: "COMMAND".into(),
+                        expected: "2",
+                        got: n_args,
+                    });
+                }
+
+                let key = iter.next().unwrap();
+                // let owner_shard = shard_for_key(&key, shard_count());
+
+                let command = Command {
+                    kind: CommandKind::Command,
+                    key: Some(key),
+                    args: vec![],
+                    ownership: Ownership::Local,
+                };
+                Ok(command)
+            }
+
+            "INFO" => {
+                if n_args < 1 {
+                    return Err(CommandError::WrongArity {
+                        name: "INFO".into(),
+                        expected: "1",
+                        got: n_args,
+                    });
+                }
+
+                let command = Command {
+                    kind: CommandKind::Info,
+                    key: None,
+                    args: vec![],
+                    ownership: Ownership::Local,
+                };
+                Ok(command)
+            }
+
+            "PING" => {
+                if n_args < 1 {
+                    return Err(CommandError::WrongArity {
+                        name: "PING".into(),
+                        expected: "1",
+                        got: n_args,
+                    });
+                }
+
+                let command = Command {
+                    kind: CommandKind::Ping,
+                    key: None,
+                    args: vec![],
+                    ownership: Ownership::Local,
                 };
                 Ok(command)
             }

@@ -1,4 +1,4 @@
-use crossbeam_channel::{Receiver, RecvError, SendError, Sender, bounded};
+use tokio::sync::mpsc::{self, Receiver, Sender};
 
 use crate::cachelib::command::Command;
 
@@ -25,20 +25,12 @@ impl ShardEndpoints {
         self.shard_id
     }
 
-    pub fn send(
-        &self,
-        destination: usize,
-        message: ShardMessage,
-    ) -> Result<(), SendError<ShardMessage>> {
-        self.outbound[destination].send(message)
+    pub async fn send(&self, destination: usize, message: ShardMessage) {
+        self.outbound[destination].send(message).await;
     }
 
-    pub fn recv(&self) -> Result<ShardMessage, RecvError> {
-        self.inbound.recv()
-    }
-
-    pub fn get_inbound_ep(&self) -> Receiver<ShardMessage> {
-        return &self.inbound;
+    pub async fn recv(&mut self) {
+        self.inbound.recv().await;
     }
 }
 
@@ -55,7 +47,7 @@ impl Mesh {
         let mut receivers = Vec::with_capacity(shard_count);
 
         for _ in 0..shard_count {
-            let (tx, rx) = bounded(capacity);
+            let (tx, rx) = mpsc::channel(capacity);
             senders.push(tx);
             receivers.push(Some(rx));
         }
@@ -79,13 +71,109 @@ impl Mesh {
         let outbound: Vec<Sender<ShardMessage>> = (0..self.shard_count)
             .map(|id| self.senders[id].clone())
             .collect();
-        // outbound[shard_id] is a sender to yourself — harmless to keep,
-        // just never used; simplifies indexing (outbound[dest] always works)
 
         ShardEndpoints {
             shard_id,
             inbound,
             outbound,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cachelib::command::{CommandKind, Ownership};
+
+    fn get_command(key: &str) -> Command {
+        Command {
+            kind: CommandKind::Get,
+            key: Some(key.to_owned()),
+            args: Vec::new(),
+            ownership: Ownership::Local,
+        }
+    }
+
+    #[tokio::test]
+    async fn routes_request_to_destination_shard() {
+        let mut mesh = Mesh::new(2, 1);
+        let source = mesh.take_endpoints(0);
+        let mut destination = mesh.take_endpoints(1);
+
+        source
+            .send(
+                1,
+                ShardMessage::Request {
+                    from_shard: 0,
+                    request_id: 42,
+                    command: get_command("key"),
+                },
+            )
+            .await;
+
+        let message = destination.inbound.recv().await.unwrap();
+        match message {
+            ShardMessage::Request {
+                from_shard,
+                request_id,
+                command,
+            } => {
+                assert_eq!(from_shard, 0);
+                assert_eq!(request_id, 42);
+                assert_eq!(command.key.as_deref(), Some("key"));
+                assert!(matches!(command.kind, CommandKind::Get));
+            }
+            ShardMessage::Reply { .. } => panic!("expected a request"),
+        }
+    }
+
+    #[tokio::test]
+    async fn routes_reply_to_destination_shard() {
+        let mut mesh = Mesh::new(2, 1);
+        let mut requester = mesh.take_endpoints(0);
+        let owner = mesh.take_endpoints(1);
+
+        owner
+            .send(
+                0,
+                ShardMessage::Reply {
+                    request_id: 7,
+                    result: "value".to_owned(),
+                },
+            )
+            .await;
+
+        let message = requester.inbound.recv().await.unwrap();
+        match message {
+            ShardMessage::Reply { request_id, result } => {
+                assert_eq!(request_id, 7);
+                assert_eq!(result, "value");
+            }
+            ShardMessage::Request { .. } => panic!("expected a reply"),
+        }
+    }
+
+    #[tokio::test]
+    async fn endpoint_metadata_matches_its_shard() {
+        let mut mesh = Mesh::new(3, 1);
+        let endpoint = mesh.take_endpoints(2);
+
+        assert_eq!(endpoint.shard_id(), 2);
+        assert_eq!(endpoint.outbound.len(), 3);
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "endpoints for this shard_id already taken")]
+    async fn cannot_take_same_endpoint_twice() {
+        let mut mesh = Mesh::new(1, 1);
+        let _ = mesh.take_endpoints(0);
+        let _ = mesh.take_endpoints(0);
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "shard_id out of range")]
+    async fn rejects_out_of_range_shard_id() {
+        let mut mesh = Mesh::new(1, 1);
+        let _ = mesh.take_endpoints(1);
     }
 }

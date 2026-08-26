@@ -1,8 +1,13 @@
+use crate::shardrtlib::pending::PendingRequests;
+
 use super::core::{SystemInfo, fetch_core_info};
 use super::mesh::{Mesh, ShardEndpoints};
 use super::pin::pin_current_to_core;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::task::Poll::Pending;
 use std::thread::{self, JoinHandle};
 
 use std::sync::OnceLock;
@@ -10,20 +15,11 @@ use std::sync::OnceLock;
 thread_local! {
     static CURRENT_SHARD_ID: Cell<Option<usize>> = const { Cell::new(None) };
     static CURRENT_CORE_ID: Cell<Option<usize>> = const { Cell::new(None) };
+    static PENDING_REQUESTS: RefCell<Option<PendingRequests>> = const { RefCell::new(None) };
+    static NEXT_REQUEST_ID: Cell<u64> = const { Cell::new(0) };
 }
 
 static SHARD_COUNT: OnceLock<usize> = OnceLock::new();
-
-#[derive(Clone)]
-struct ShardConfig {
-    shard_id: usize,
-    core_id: usize,
-}
-
-pub struct ShardConfigs {
-    configs: Vec<ShardConfig>,
-    shard_count: usize,
-}
 
 pub fn shard_count() -> usize {
     *SHARD_COUNT.get().expect("shard runtime not initialized")
@@ -41,6 +37,33 @@ pub fn current_core_id() -> usize {
         id.get()
             .expect("current_core_id() called outside a shard thread")
     })
+}
+
+pub fn current_pending_request() -> PendingRequests {
+    PENDING_REQUESTS.with(|id| {
+        id.borrow()
+            .clone()
+            .expect("current pending request() called outside a shard thread")
+    })
+}
+
+pub fn next_request_id() -> u64 {
+    NEXT_REQUEST_ID.with(|id| {
+        let current = id.get();
+        id.set(current + 1);
+        current
+    })
+}
+
+#[derive(Clone)]
+struct ShardConfig {
+    shard_id: usize,
+    core_id: usize,
+}
+
+pub struct ShardConfigs {
+    configs: Vec<ShardConfig>,
+    shard_count: usize,
 }
 
 // Build shard config
@@ -92,6 +115,14 @@ impl ShardConfigs {
 
                     CURRENT_CORE_ID.with(|id| {
                         id.set(Some(config.core_id));
+                    });
+
+                    NEXT_REQUEST_ID.with(|id| {
+                        id.set(0);
+                    });
+
+                    PENDING_REQUESTS.with(|id| {
+                        *id.borrow_mut() = Some(PendingRequests::new());
                     });
 
                     body(endpoints);

@@ -11,4 +11,5 @@ fnv = "1.0.7"
 redis-protocol = "6.0.0"
 socket2 = {version = "0.6.5", features = ["all"]}
 sysinfo = "0.39.6"
+tokio = { version = "1.53.1", features = ["macros", "rt"] }
 tokio-uring = "0.5.0"

@@ -1,68 +1,87 @@
-use std::ptr::read;
 use std::sync::Arc;
 
-use crossbeam_channel::Sender;
-use shard_rt::cachelib::command::{self, Command, CommandError, Ownership, validate_command_ownership};
+use shard_rt::cachelib::command::{Command, CommandError, Ownership};
+use shard_rt::cachelib::commands::commandexec::trigger_command;
 use shard_rt::nwlib::reqres;
 use shard_rt::nwlib::uring::UringConfig;
-use shard_rt::shardrtlib::mesh::{ShardEndpoints, ShardMessage};
-use shard_rt::shardrtlib::shard::{self, current_core_id, current_shard_id};
+use shard_rt::shardrtlib::mesh::ShardMessage;
+use shard_rt::shardrtlib::shard::{current_pending_request, current_shard_id, next_request_id};
+use tokio::sync::{mpsc::Sender, oneshot};
 
 fn main() {
     let server = UringConfig::new(8, "127.0.0.1".into(), 4444);
-    server.start(|buf, outbound_ep| async {
-        handle_request(buf, outbound_ep).await;
-    });
+    server.start(handle_request, inbound_body);
 }
 
-async fn handle_request(buf: Vec<u8>, outbound_ep: Arc<Vec<Sender<ShardMessage>>>) {
-    if let !Some(commands) = reqres::recv(buf) {
+async fn handle_request(
+    buf: Vec<u8>,
+    outbound_ep: Arc<Vec<Sender<ShardMessage>>>,
+) -> Result<String, CommandError> {
+    let Some(commands) = reqres::recv(buf) else {
         eprintln!("malformed request, dropping and continuing");
-    }
+        return Err(CommandError::MalformedFrame);
+    };
     println!("{commands:?}");
     let result: Result<Command, CommandError> = Command::parse(commands);
     match result {
-        Ok(command) => {
-           match command.ownership {
+        Ok(command) => match &command.ownership {
             Ownership::Local => {
-                execute_command(command);
+                return execute_command(command);
             }
             Ownership::Remote { owner_shard } => {
-                send_to_owner(shard_id, outbound_ep, command);
+                return Ok(send_to_owner(*owner_shard, outbound_ep, command).await);
             }
-           }
-        }
+        },
         Err(error) => {
-            reqres::send_error(error, stream);
+            return Err(error);
         }
     }
 }
 
-fn execute_command(command: Command) {
-    
+fn execute_command(command: Command) -> Result<String, CommandError> {
+    trigger_command(command)
 }
 
-fn send_to_owner(
+async fn inbound_body(cmd: Command) -> Result<String, CommandError> {
+    trigger_command(cmd)
+}
+
+async fn send_to_owner(
     target_shard_id: usize,
     outbound_ep: Arc<Vec<Sender<ShardMessage>>>,
     command: Command,
-) {
-    let result = outbound_ep.send(
+) -> String {
+    let request_id = next_request_id();
+    let (reply_tx, reply_rx) = oneshot::channel::<String>();
+    current_pending_request().insert(request_id, reply_tx);
+    println!(
+        "Sending to shard : {} from shard : {}",
         target_shard_id,
-        ShardMessage::Request {
-            from_shard: current_shard_id(),
-            request_id: 2323232,
-            command: command,
-        },
+        current_shard_id()
     );
+    let send_result = outbound_ep[target_shard_id]
+        .send(ShardMessage::Request {
+            from_shard: current_shard_id(),
+            request_id,
+            command,
+        })
+        .await;
 
-    match result {
-        Ok(_) => {}
-        Err(error) => {
-            eprintln!("Error while sending cross shard message: {}", error);
+    if let Err(e) = send_result {
+        eprintln!("failed to forward request to shard {target_shard_id}: {e}");
+        current_pending_request().take(request_id);
+        return "-ERR failed to reach owning shard\r\n".to_string();
+    }
+
+    match reply_rx.await {
+        Ok(result) => {
+            println!("Received response ");
+            result
         }
+        Err(_) => "-ERR mesh reply channel dropped\r\n".to_string(),
     }
 }
+
 // fn main() {
 //     let handles = build_shard_config(8).spawn_shards(|endpoints| {
 //         println!("Shard is running");

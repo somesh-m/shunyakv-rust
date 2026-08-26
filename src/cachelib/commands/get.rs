@@ -1,3 +1,5 @@
-use crate::cachelib::command::CommandError;
+use crate::cachelib::command::{Command, CommandError};
 
-pub fn handle_get(command: &[String]) -> Result<String, CommandError> {}
+pub fn handle_get(_command: Command) -> Result<String, CommandError> {
+    return Ok("Successfully get".into());
+}
