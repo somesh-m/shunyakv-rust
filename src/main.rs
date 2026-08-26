@@ -14,14 +14,14 @@ fn main() {
 }
 
 async fn handle_request(
-    buf: Vec<u8>,
+    buf: &[u8],
     outbound_ep: Arc<Vec<Sender<ShardMessage>>>,
 ) -> Result<String, CommandError> {
-    let Some(commands) = reqres::recv(buf) else {
+    let Some(commands) = reqres::recv(&buf) else {
         eprintln!("malformed request, dropping and continuing");
         return Err(CommandError::MalformedFrame);
     };
-    println!("{commands:?}");
+    // println!("{commands:?}");
     let result: Result<Command, CommandError> = Command::parse(commands);
     match result {
         Ok(command) => match &command.ownership {
@@ -54,11 +54,11 @@ async fn send_to_owner(
     let request_id = next_request_id();
     let (reply_tx, reply_rx) = oneshot::channel::<String>();
     current_pending_request().insert(request_id, reply_tx);
-    println!(
-        "Sending to shard : {} from shard : {}",
-        target_shard_id,
-        current_shard_id()
-    );
+    // println!(
+    //     "Sending to shard : {} from shard : {}",
+    //     target_shard_id,
+    //     current_shard_id()
+    // );
     let send_result = outbound_ep[target_shard_id]
         .send(ShardMessage::Request {
             from_shard: current_shard_id(),
@@ -75,7 +75,7 @@ async fn send_to_owner(
 
     match reply_rx.await {
         Ok(result) => {
-            println!("Received response ");
+            // println!("Received response ");
             result
         }
         Err(_) => "-ERR mesh reply channel dropped\r\n".to_string(),

@@ -30,7 +30,7 @@ impl UringConfig {
 
     pub fn start<F, G>(self, body: F, inbound_body: G)
     where
-        F: AsyncFn(Vec<u8>, Arc<Vec<Sender<ShardMessage>>>) -> Result<String, CommandError>
+        F: AsyncFn(&[u8], Arc<Vec<Sender<ShardMessage>>>) -> Result<String, CommandError>
             + Send
             + Sync
             + 'static,
@@ -57,7 +57,7 @@ fn shard_main<F, G>(
     body: Arc<F>,
     inbound_body: Arc<G>,
 ) where
-    F: AsyncFn(Vec<u8>, Arc<Vec<Sender<ShardMessage>>>) -> Result<String, CommandError>
+    F: AsyncFn(&[u8], Arc<Vec<Sender<ShardMessage>>>) -> Result<String, CommandError>
         + Send
         + Sync
         + 'static,
@@ -147,7 +147,7 @@ async fn accept_loop<F>(
     outbound_ep: Arc<Vec<Sender<ShardMessage>>>,
     body: Arc<F>,
 ) where
-    F: AsyncFn(Vec<u8>, Arc<Vec<Sender<ShardMessage>>>) -> Result<String, CommandError>
+    F: AsyncFn(&[u8], Arc<Vec<Sender<ShardMessage>>>) -> Result<String, CommandError>
         + Send
         + Sync
         + 'static,
@@ -180,15 +180,15 @@ async fn recv_packet<F>(
     outbound_ep: Arc<Vec<Sender<ShardMessage>>>,
     stream: TcpStream,
 ) where
-    F: AsyncFn(Vec<u8>, Arc<Vec<Sender<ShardMessage>>>) -> Result<String, CommandError>
+    F: AsyncFn(&[u8], Arc<Vec<Sender<ShardMessage>>>) -> Result<String, CommandError>
         + Send
         + Sync
         + 'static,
 {
+    let mut buf = vec![0; 1024];
     loop {
-        let buf = vec![0; 1024];
-        let (res, mut buf) = stream.read(buf).await;
-
+        let (res, returned_buf) = stream.read(buf).await;
+        buf = returned_buf;
         let n = match res {
             Ok(0) => {
                 println!("connection closed by peer");
@@ -200,8 +200,8 @@ async fn recv_packet<F>(
                 break;
             }
         };
-        buf.truncate(n);
-        let response = body(buf, outbound_ep.clone()).await;
+        // buf.truncate(n);
+        let response = body(&buf[..n], outbound_ep.clone()).await;
         match response {
             Ok(message) => {
                 let Ok(encoded) = encode_frame(&OwnedFrame::BulkString(message.into_bytes()))

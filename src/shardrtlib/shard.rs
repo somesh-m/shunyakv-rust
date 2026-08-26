@@ -1,4 +1,10 @@
+use crate::cachelib::datatype::Value;
 use crate::shardrtlib::pending::PendingRequests;
+use crate::shardrtlib::readbufferpool::{BufferPool, PooledBuffer};
+use crate::shardrtlib::shardstore::ShardStore;
+use crate::shardrtlib::storage::memorymanager::MemoryManager;
+use crate::shardrtlib::storage::objectpool::ObjectPool;
+use crate::shardrtlib::storage::storagemanager::StorageManager;
 
 use super::core::{SystemInfo, fetch_core_info};
 use super::mesh::{Mesh, ShardEndpoints};
@@ -12,14 +18,34 @@ use std::thread::{self, JoinHandle};
 
 use std::sync::OnceLock;
 
+type LocalShardStore = ShardStore<String, Value, ObjectPool<Value>>;
 thread_local! {
     static CURRENT_SHARD_ID: Cell<Option<usize>> = const { Cell::new(None) };
     static CURRENT_CORE_ID: Cell<Option<usize>> = const { Cell::new(None) };
     static PENDING_REQUESTS: RefCell<Option<PendingRequests>> = const { RefCell::new(None) };
     static NEXT_REQUEST_ID: Cell<u64> = const { Cell::new(0) };
+    static SHARD_STORE: RefCell<Option<LocalShardStore>> = RefCell::new(None);
+    static POOLED_BUFFER: RefCell<Option<BufferPool>> = const { RefCell::new(None) };
 }
 
 static SHARD_COUNT: OnceLock<usize> = OnceLock::new();
+
+pub fn with_shard_store<F, R>(f: F) -> R
+where
+    F: FnOnce(&mut LocalShardStore) -> R,
+{
+    SHARD_STORE.with(|store| {
+        let mut store = store.borrow_mut();
+
+        let store = store.as_mut().expect("shard store not initialized");
+
+        f(store)
+    })
+}
+
+pub fn buffer_pool() -> BufferPool {
+    POOLED_BUFFER.take().unwrap()
+}
 
 pub fn shard_count() -> usize {
     *SHARD_COUNT.get().expect("shard runtime not initialized")
@@ -123,6 +149,19 @@ impl ShardConfigs {
 
                     PENDING_REQUESTS.with(|id| {
                         *id.borrow_mut() = Some(PendingRequests::new());
+                    });
+
+                    POOLED_BUFFER.with(|id| {
+                        *id.borrow_mut() = Some(BufferPool::new(1024));
+                    });
+
+                    SHARD_STORE.with(|store| {
+                        let pool = ObjectPool::<Value>::new(1_000_000);
+                        let memory = MemoryManager::new(pool);
+                        let storage = StorageManager::new(memory);
+                        let shard_store = ShardStore::new(storage);
+
+                        *store.borrow_mut() = Some(shard_store);
                     });
 
                     body(endpoints);

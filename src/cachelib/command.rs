@@ -15,6 +15,7 @@ pub enum CommandError {
         key_count: usize,
     },
     MalformedFrame,
+    StorageFailure,
 }
 
 impl CommandError {
@@ -34,6 +35,7 @@ impl CommandError {
                 format!("ERR command '{name}' does not support multiple keys (got {key_count})")
             }
             Self::MalformedFrame => "ERR malformed frame".into(),
+            Self::StorageFailure => "ERR storage operation failed".into(),
         }
     }
 }

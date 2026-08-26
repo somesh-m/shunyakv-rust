@@ -4,7 +4,7 @@ use tokio_uring::net::TcpStream;
 use crate::cachelib::command::CommandError;
 use crate::nwlib::resp;
 
-pub fn recv(buf: Vec<u8>) -> Option<Vec<String>> {
+pub fn recv(buf: &[u8]) -> Option<Vec<String>> {
     resp::decode_keywords(&buf)
         .ok()
         .flatten()
@@ -35,6 +35,7 @@ pub fn send_error(error: CommandError, stream: TcpStream) {
             format!("ERR command '{name}' does not support multiple keys (got {key_count})")
         }
         CommandError::MalformedFrame => "ERR malformed frame".into(),
+        CommandError::StorageFailure => "ERR storage operation failed".into(),
     };
 
     let Ok(encoded) = resp::encode_frame(&OwnedFrame::Error(message)) else {
