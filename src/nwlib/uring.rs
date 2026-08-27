@@ -4,7 +4,10 @@ use tokio_uring::net::{TcpListener, TcpStream};
 
 use crate::{
     cachelib::command::{Command, CommandError},
-    nwlib::{resp::encode_frame, socket},
+    nwlib::{
+        resp::{decode_command, encode_frame},
+        socket,
+    },
     shardrtlib::{
         mesh::{ShardEndpoints, ShardMessage},
         shard::{
@@ -162,6 +165,8 @@ where
     F: AsyncFn(&[u8]) -> Result<String, CommandError> + Send + Sync + 'static,
 {
     let mut buf = vec![0; 1024];
+    let mut pending = Vec::new();
+
     loop {
         let (res, returned_buf) = stream.read(buf).await;
         buf = returned_buf;
@@ -176,26 +181,36 @@ where
                 break;
             }
         };
-        // buf.truncate(n);
-        let response = body(&buf[..n]).await;
-        match response {
-            Ok(message) => {
-                let Ok(encoded) = encode_frame(&OwnedFrame::BulkString(message.into_bytes()))
-                else {
+
+        pending.extend_from_slice(&buf[..n]);
+
+        loop {
+            let consumed = match decode_command(&pending) {
+                Ok(Some((_, consumed))) => consumed,
+                Ok(None) => break,
+                Err(error) => {
+                    eprintln!("malformed RESP frame: {error}");
+                    let message = CommandError::MalformedFrame.to_resp_error();
+                    if let Ok(encoded) = encode_frame(&OwnedFrame::Error(message)) {
+                        let _ = stream.write_all(encoded).await;
+                    }
                     return;
-                };
+                }
+            };
 
-                let _ = stream.write_all(encoded).await;
-            }
+            let response = body(&pending[..consumed]).await;
+            pending.drain(..consumed);
 
-            Err(error) => {
-                let err_message = error.to_resp_error().to_string();
+            let frame = match response {
+                Ok(message) => OwnedFrame::BulkString(message.into_bytes()),
+                Err(error) => OwnedFrame::Error(error.to_resp_error()),
+            };
+            let Ok(encoded) = encode_frame(&frame) else {
+                return;
+            };
 
-                let Ok(encoded) = encode_frame(&OwnedFrame::Error(err_message)) else {
-                    return;
-                };
-
-                let _ = stream.write_all(encoded).await;
+            if stream.write_all(encoded).await.0.is_err() {
+                return;
             }
         }
     }

@@ -97,4 +97,22 @@ mod tests {
         assert_eq!(keywords, ["INFO", "server"]);
         assert_eq!(consumed, 26);
     }
+
+    #[test]
+    fn pipelined_commands_decode_one_at_a_time() {
+        let first =
+            encode_command(&[b"CLIENT".as_slice(), b"SETINFO", b"LIB-NAME", b"redis-rs"]).unwrap();
+        let second =
+            encode_command(&[b"CLIENT".as_slice(), b"SETINFO", b"LIB-VER", b"1.6.0"]).unwrap();
+        let pipeline = [first.as_slice(), second.as_slice()].concat();
+
+        let (first_command, first_consumed) = decode_keywords(&pipeline).unwrap().unwrap();
+        let (second_command, second_consumed) = decode_keywords(&pipeline[first_consumed..])
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(first_command, ["CLIENT", "SETINFO", "LIB-NAME", "redis-rs"]);
+        assert_eq!(second_command, ["CLIENT", "SETINFO", "LIB-VER", "1.6.0"]);
+        assert_eq!(first_consumed + second_consumed, pipeline.len());
+    }
 }

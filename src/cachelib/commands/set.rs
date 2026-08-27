@@ -20,5 +20,5 @@ pub fn handle_set(command: Command) -> Result<String, CommandError> {
     with_shard_store(|store| store.upsert(key, stored_value))
         .map_err(|_| CommandError::StorageFailure)?;
 
-    Ok("Successfully set".into())
+    Ok("Ok".into())
 }
