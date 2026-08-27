@@ -10,12 +10,19 @@ crossbeam-channel = "0.5.16"
 fnv = "1.0.7"
 redis = "1.6.0"
 redis-protocol = "6.0.0"
+regex = "1.13.1"
 scopeguard = "1.2.0"
 socket2 = {version = "0.6.5", features = ["all"]}
 sysinfo = "0.39.6"
+testcontainers = "0.27.0"
+testcontainers-modules = { version = "0.15.0", features = ["redis"] }
 tokio = { version = "1.53.1", features = ["macros", "rt"] }
 tokio-uring = "0.5.0"
 
 [[test]]
 name = "base_case"
 path = "tests/e2e/base_case.rs"
+
+[[test]]
+name = "base_perf"
+path = "tests/perf/base_perf.rs"
