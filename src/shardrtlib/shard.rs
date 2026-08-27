@@ -1,4 +1,7 @@
+use tokio::sync::mpsc::Sender;
+
 use crate::cachelib::datatype::Value;
+use crate::shardrtlib::mesh::ShardMessage;
 use crate::shardrtlib::pending::PendingRequests;
 use crate::shardrtlib::readbufferpool::{BufferPool, PooledBuffer};
 use crate::shardrtlib::shardstore::ShardStore;
@@ -16,7 +19,7 @@ use std::rc::Rc;
 use std::task::Poll::Pending;
 use std::thread::{self, JoinHandle};
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 type LocalShardStore = ShardStore<String, Value, ObjectPool<Value>>;
 thread_local! {
@@ -26,6 +29,7 @@ thread_local! {
     static NEXT_REQUEST_ID: Cell<u64> = const { Cell::new(0) };
     static SHARD_STORE: RefCell<Option<LocalShardStore>> = RefCell::new(None);
     static POOLED_BUFFER: RefCell<Option<BufferPool>> = const { RefCell::new(None) };
+    static OUTBOUND: RefCell<Option<Arc<Vec<Sender<ShardMessage>>>>> = const { RefCell::new(None) };
 }
 
 static SHARD_COUNT: OnceLock<usize> = OnceLock::new();
@@ -40,6 +44,15 @@ where
         let store = store.as_mut().expect("shard store not initialized");
 
         f(store)
+    })
+}
+
+pub fn current_outbound(target_shard: usize) -> Sender<ShardMessage> {
+    OUTBOUND.with(|o| {
+        o.borrow()
+            .as_ref()
+            .expect("current_outbound() called outside a shard thread")[target_shard]
+            .clone()
     })
 }
 
@@ -134,6 +147,10 @@ impl ShardConfigs {
                 let endpoints = mesh.take_endpoints(config.shard_id);
                 thread::spawn(move || {
                     pin_current_to_core(config.core_id);
+
+                    OUTBOUND.with(|o| {
+                        *o.borrow_mut() = Some(Arc::new(endpoints.outbound.clone()));
+                    });
 
                     CURRENT_SHARD_ID.with(|id| {
                         id.set(Some(config.shard_id));

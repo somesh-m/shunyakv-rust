@@ -74,7 +74,6 @@ fn shard_main<F, G>(
         outbound,
     } = endpoints;
     let outbound_ep = Arc::new(outbound);
-    // let endpoints = Arc::new(endpoints);
     tokio_uring::start(async move {
         if let Some(listener) = socket::build_reuseport_listener(ip_addr.clone(), port) {
             let listener = tokio_uring::net::TcpListener::from_std(listener);
