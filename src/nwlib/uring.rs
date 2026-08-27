@@ -1,13 +1,16 @@
 use redis_protocol::resp2::types::OwnedFrame;
-use tokio::sync::mpsc::{Receiver, Sender};
+use tokio::sync::mpsc::Receiver;
 use tokio_uring::net::{TcpListener, TcpStream};
 
 use crate::{
     cachelib::command::{Command, CommandError},
-    nwlib::{reqres, resp::encode_frame, socket},
+    nwlib::{resp::encode_frame, socket},
     shardrtlib::{
         mesh::{ShardEndpoints, ShardMessage},
-        shard::{build_shard_config, current_core_id, current_pending_request, current_shard_id},
+        shard::{
+            build_shard_config, current_core_id, current_outbound, current_pending_request,
+            current_shard_id,
+        },
     },
 };
 use std::sync::Arc;
@@ -30,10 +33,7 @@ impl UringConfig {
 
     pub fn start<F, G>(self, body: F, inbound_body: G)
     where
-        F: AsyncFn(&[u8], Arc<Vec<Sender<ShardMessage>>>) -> Result<String, CommandError>
-            + Send
-            + Sync
-            + 'static,
+        F: AsyncFn(&[u8]) -> Result<String, CommandError> + Send + Sync + 'static,
         G: AsyncFn(Command) -> Result<String, CommandError> + Send + Sync + 'static,
     {
         let body = Arc::new(body);
@@ -57,10 +57,7 @@ fn shard_main<F, G>(
     body: Arc<F>,
     inbound_body: Arc<G>,
 ) where
-    F: AsyncFn(&[u8], Arc<Vec<Sender<ShardMessage>>>) -> Result<String, CommandError>
-        + Send
-        + Sync
-        + 'static,
+    F: AsyncFn(&[u8]) -> Result<String, CommandError> + Send + Sync + 'static,
     G: AsyncFn(Command) -> Result<String, CommandError> + Send + Sync + 'static,
 {
     println!("Shard is running");
@@ -71,9 +68,8 @@ fn shard_main<F, G>(
     let ShardEndpoints {
         shard_id: _,
         inbound,
-        outbound,
+        outbound: _,
     } = endpoints;
-    let outbound_ep = Arc::new(outbound);
     tokio_uring::start(async move {
         if let Some(listener) = socket::build_reuseport_listener(ip_addr.clone(), port) {
             let listener = tokio_uring::net::TcpListener::from_std(listener);
@@ -84,21 +80,14 @@ fn shard_main<F, G>(
                 current_shard_id(),
                 current_core_id()
             );
-            tokio_uring::spawn(mesh_receive_loop(
-                inbound,
-                outbound_ep.clone(),
-                inbound_body,
-            ));
-            accept_loop(listener, outbound_ep, body).await;
+            tokio_uring::spawn(mesh_receive_loop(inbound, inbound_body));
+            accept_loop(listener, body).await;
         }
     })
 }
 
-async fn mesh_receive_loop<G>(
-    mut inbound: Receiver<ShardMessage>,
-    outbound: Arc<Vec<Sender<ShardMessage>>>,
-    inbound_body: Arc<G>,
-) where
+async fn mesh_receive_loop<G>(mut inbound: Receiver<ShardMessage>, inbound_body: Arc<G>)
+where
     G: AsyncFn(Command) -> Result<String, CommandError> + Send + Sync + 'static,
 {
     while let Some(msg) = inbound.recv().await {
@@ -115,7 +104,8 @@ async fn mesh_receive_loop<G>(
                     Err(e) => e.to_resp_error().to_string(),
                 };
 
-                let reply_send = outbound[from_shard]
+                let outbound = current_outbound(from_shard);
+                let reply_send = outbound
                     .send(ShardMessage::Reply {
                         request_id,
                         result: reply_bytes,
@@ -141,15 +131,9 @@ async fn mesh_receive_loop<G>(
         }
     }
 }
-async fn accept_loop<F>(
-    listener: TcpListener,
-    outbound_ep: Arc<Vec<Sender<ShardMessage>>>,
-    body: Arc<F>,
-) where
-    F: AsyncFn(&[u8], Arc<Vec<Sender<ShardMessage>>>) -> Result<String, CommandError>
-        + Send
-        + Sync
-        + 'static,
+async fn accept_loop<F>(listener: TcpListener, body: Arc<F>)
+where
+    F: AsyncFn(&[u8]) -> Result<String, CommandError> + Send + Sync + 'static,
 {
     loop {
         match listener.accept().await {
@@ -162,9 +146,8 @@ async fn accept_loop<F>(
                 );
 
                 let body = body.clone();
-                let outbound = outbound_ep.clone();
                 tokio_uring::spawn(async move {
-                    recv_packet(body, outbound, stream).await;
+                    recv_packet(body, stream).await;
                 });
             }
             Err(e) => {
@@ -174,15 +157,9 @@ async fn accept_loop<F>(
     }
 }
 
-async fn recv_packet<F>(
-    body: Arc<F>,
-    outbound_ep: Arc<Vec<Sender<ShardMessage>>>,
-    stream: TcpStream,
-) where
-    F: AsyncFn(&[u8], Arc<Vec<Sender<ShardMessage>>>) -> Result<String, CommandError>
-        + Send
-        + Sync
-        + 'static,
+async fn recv_packet<F>(body: Arc<F>, stream: TcpStream)
+where
+    F: AsyncFn(&[u8]) -> Result<String, CommandError> + Send + Sync + 'static,
 {
     let mut buf = vec![0; 1024];
     loop {
@@ -200,7 +177,7 @@ async fn recv_packet<F>(
             }
         };
         // buf.truncate(n);
-        let response = body(&buf[..n], outbound_ep.clone()).await;
+        let response = body(&buf[..n]).await;
         match response {
             Ok(message) => {
                 let Ok(encoded) = encode_frame(&OwnedFrame::BulkString(message.into_bytes()))

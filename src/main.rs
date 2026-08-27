@@ -5,7 +5,9 @@ use shard_rt::cachelib::commands::commandexec::trigger_command;
 use shard_rt::nwlib::reqres;
 use shard_rt::nwlib::uring::UringConfig;
 use shard_rt::shardrtlib::mesh::ShardMessage;
-use shard_rt::shardrtlib::shard::{current_pending_request, current_shard_id, next_request_id};
+use shard_rt::shardrtlib::shard::{
+    current_outbound, current_pending_request, current_shard_id, next_request_id,
+};
 use tokio::sync::{mpsc::Sender, oneshot};
 
 fn main() {
@@ -13,10 +15,7 @@ fn main() {
     server.start(handle_request, inbound_body);
 }
 
-async fn handle_request(
-    buf: &[u8],
-    outbound_ep: Arc<Vec<Sender<ShardMessage>>>,
-) -> Result<String, CommandError> {
+async fn handle_request(buf: &[u8]) -> Result<String, CommandError> {
     let Some(commands) = reqres::recv(&buf) else {
         eprintln!("malformed request, dropping and continuing");
         return Err(CommandError::MalformedFrame);
@@ -29,7 +28,7 @@ async fn handle_request(
                 return execute_command(command);
             }
             Ownership::Remote { owner_shard } => {
-                return Ok(send_to_owner(*owner_shard, outbound_ep, command).await);
+                return Ok(send_to_owner(*owner_shard, command).await);
             }
         },
         Err(error) => {
@@ -46,11 +45,7 @@ async fn inbound_body(cmd: Command) -> Result<String, CommandError> {
     trigger_command(cmd)
 }
 
-async fn send_to_owner(
-    target_shard_id: usize,
-    outbound_ep: Arc<Vec<Sender<ShardMessage>>>,
-    command: Command,
-) -> String {
+async fn send_to_owner(target_shard_id: usize, command: Command) -> String {
     let request_id = next_request_id();
     let (reply_tx, reply_rx) = oneshot::channel::<String>();
     current_pending_request().insert(request_id, reply_tx);
@@ -59,7 +54,8 @@ async fn send_to_owner(
     //     target_shard_id,
     //     current_shard_id()
     // );
-    let send_result = outbound_ep[target_shard_id]
+    let outbound = current_outbound(target_shard_id);
+    let send_result = outbound
         .send(ShardMessage::Request {
             from_shard: current_shard_id(),
             request_id,
