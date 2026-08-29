@@ -5,7 +5,7 @@ use tokio_uring::net::{TcpListener, TcpStream};
 use crate::{
     cachelib::command::{Command, CommandError},
     nwlib::{
-        resp::{decode_command, encode_frame},
+        resp::{decode_command, encode_frame, frame_into_keywords},
         socket,
     },
     shardrtlib::{
@@ -17,6 +17,9 @@ use crate::{
     },
 };
 use std::sync::Arc;
+
+const READ_BUFFER_SIZE: usize = 1024;
+const MAX_FRAME_SIZE: usize = 1024 * 1024;
 
 #[derive(Clone)]
 pub struct UringConfig {
@@ -36,7 +39,7 @@ impl UringConfig {
 
     pub fn start<F, G>(self, body: F, inbound_body: G)
     where
-        F: AsyncFn(&[u8]) -> Result<String, CommandError> + Send + Sync + 'static,
+        F: AsyncFn(Vec<String>) -> Result<String, CommandError> + Send + Sync + 'static,
         G: AsyncFn(Command) -> Result<String, CommandError> + Send + Sync + 'static,
     {
         let body = Arc::new(body);
@@ -60,7 +63,7 @@ fn shard_main<F, G>(
     body: Arc<F>,
     inbound_body: Arc<G>,
 ) where
-    F: AsyncFn(&[u8]) -> Result<String, CommandError> + Send + Sync + 'static,
+    F: AsyncFn(Vec<String>) -> Result<String, CommandError> + Send + Sync + 'static,
     G: AsyncFn(Command) -> Result<String, CommandError> + Send + Sync + 'static,
 {
     println!("Shard is running");
@@ -134,9 +137,10 @@ where
         }
     }
 }
+
 async fn accept_loop<F>(listener: TcpListener, body: Arc<F>)
 where
-    F: AsyncFn(&[u8]) -> Result<String, CommandError> + Send + Sync + 'static,
+    F: AsyncFn(Vec<String>) -> Result<String, CommandError> + Send + Sync + 'static,
 {
     loop {
         match listener.accept().await {
@@ -162,10 +166,10 @@ where
 
 async fn recv_packet<F>(body: Arc<F>, stream: TcpStream)
 where
-    F: AsyncFn(&[u8]) -> Result<String, CommandError> + Send + Sync + 'static,
+    F: AsyncFn(Vec<String>) -> Result<String, CommandError> + Send + Sync + 'static,
 {
-    let mut buf = vec![0; 1024];
-    let mut pending = Vec::new();
+    let mut buf = vec![0; READ_BUFFER_SIZE];
+    let mut pending = Vec::with_capacity(READ_BUFFER_SIZE);
 
     loop {
         let (res, returned_buf) = stream.read(buf).await;
@@ -183,23 +187,41 @@ where
         };
 
         pending.extend_from_slice(&buf[..n]);
+        let mut processed = 0;
 
         loop {
-            let consumed = match decode_command(&pending) {
-                Ok(Some((_, consumed))) => consumed,
-                Ok(None) => break,
+            let (frame, consumed) = match decode_command(&pending[processed..]) {
+                Ok(Some((frame, consumed))) => {
+                    if consumed > MAX_FRAME_SIZE {
+                        write_resp_error(
+                            &stream,
+                            format!("ERR frame exceeds {MAX_FRAME_SIZE} byte limit"),
+                        )
+                        .await;
+                        return;
+                    }
+                    (frame, consumed)
+                }
+                Ok(None) => {
+                    if pending.len() - processed > MAX_FRAME_SIZE {
+                        write_resp_error(
+                            &stream,
+                            format!("ERR frame exceeds {MAX_FRAME_SIZE} byte limit"),
+                        )
+                        .await;
+                        return;
+                    }
+                    break;
+                }
                 Err(error) => {
                     eprintln!("malformed RESP frame: {error}");
-                    let message = CommandError::MalformedFrame.to_resp_error();
-                    if let Ok(encoded) = encode_frame(&OwnedFrame::Error(message)) {
-                        let _ = stream.write_all(encoded).await;
-                    }
+                    write_resp_error(&stream, CommandError::MalformedFrame.to_resp_error()).await;
                     return;
                 }
             };
 
-            let response = body(&pending[..consumed]).await;
-            pending.drain(..consumed);
+            let response = body(frame_into_keywords(frame)).await;
+            processed += consumed;
 
             let frame = match response {
                 Ok(message) => OwnedFrame::BulkString(message.into_bytes()),
@@ -213,5 +235,15 @@ where
                 return;
             }
         }
+
+        if processed != 0 {
+            pending.drain(..processed);
+        }
+    }
+}
+
+async fn write_resp_error(stream: &TcpStream, message: String) {
+    if let Ok(encoded) = encode_frame(&OwnedFrame::Error(message)) {
+        let _ = stream.write_all(encoded).await;
     }
 }

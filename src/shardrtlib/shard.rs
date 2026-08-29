@@ -20,6 +20,12 @@ use std::task::Poll::Pending;
 use std::thread::{self, JoinHandle};
 
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+pub struct ForwardedMetric {
+    pub count: u64,
+    pub delay: f64,
+}
 
 type LocalShardStore = ShardStore<String, Value, ObjectPool<Value>>;
 thread_local! {
@@ -30,6 +36,8 @@ thread_local! {
     static SHARD_STORE: RefCell<Option<LocalShardStore>> = RefCell::new(None);
     static POOLED_BUFFER: RefCell<Option<BufferPool>> = const { RefCell::new(None) };
     static OUTBOUND: RefCell<Option<Arc<Vec<Sender<ShardMessage>>>>> = const { RefCell::new(None) };
+    static FORWARDED_COUNT: Cell<u64> = const { Cell::new(0) };
+    static FORWARDED_DELAY: Cell<f64> = const { Cell::new(0.0) };
 }
 
 static SHARD_COUNT: OnceLock<usize> = OnceLock::new();
@@ -45,6 +53,23 @@ where
 
         f(store)
     })
+}
+
+pub fn record_forwarded_count() {
+    FORWARDED_COUNT.with(|count| count.set(count.get() + 1))
+}
+
+pub fn record_forwarded_delay(delta: f64) {
+    FORWARDED_DELAY.with(|duration| {
+        duration.set(duration.get() + delta);
+    })
+}
+
+pub fn get_forwarded_metrics() -> ForwardedMetric {
+    ForwardedMetric {
+        count: FORWARDED_COUNT.get(),
+        delay: FORWARDED_DELAY.get(),
+    }
 }
 
 pub fn current_outbound(target_shard: usize) -> Sender<ShardMessage> {
@@ -179,6 +204,14 @@ impl ShardConfigs {
                         let shard_store = ShardStore::new(storage);
 
                         *store.borrow_mut() = Some(shard_store);
+                    });
+
+                    FORWARDED_COUNT.with(|count| {
+                        count.set(0);
+                    });
+
+                    FORWARDED_DELAY.with(|delay| {
+                        delay.set(0.0);
                     });
 
                     body(endpoints);

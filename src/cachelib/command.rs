@@ -40,11 +40,14 @@ impl CommandError {
     }
 }
 
+#[derive(Clone)]
 pub enum Ownership {
     Local,
     Remote { owner_shard: usize },
+    Scatter,
 }
 
+#[derive(Clone)]
 pub struct Command {
     pub kind: CommandKind,
     pub key: Option<String>,
@@ -52,6 +55,7 @@ pub struct Command {
     pub ownership: Ownership,
 }
 
+#[derive(Clone)]
 pub enum CommandKind {
     Get,
     Set,
@@ -59,6 +63,7 @@ pub enum CommandKind {
     Ping,
     Info,
     Command,
+    Shard,
 }
 
 impl Command {
@@ -187,7 +192,7 @@ impl Command {
                     kind: CommandKind::Info,
                     key: None,
                     args: vec![],
-                    ownership: Ownership::Local,
+                    ownership: Ownership::Scatter,
                 };
                 Ok(command)
             }
@@ -207,6 +212,26 @@ impl Command {
                     args: vec![],
                     ownership: Ownership::Local,
                 };
+                Ok(command)
+            }
+
+            "SHARD" => {
+                if n_args < 2 {
+                    return Err(CommandError::WrongArity {
+                        name: "SHARD".into(),
+                        expected: "2",
+                        got: n_args,
+                    });
+                }
+
+                let key = iter.next().unwrap();
+                let command = Command {
+                    kind: CommandKind::Shard,
+                    key: Some(key),
+                    args: iter.collect(),
+                    ownership: Ownership::Local,
+                };
+
                 Ok(command)
             }
 

@@ -26,12 +26,15 @@ pub fn decode_keywords(input: &[u8]) -> Result<Option<(Vec<String>, usize)>, Red
         return Ok(None);
     };
 
+    Ok(Some((frame_into_keywords(frame), consumed)))
+}
+
+pub(crate) fn frame_into_keywords(frame: OwnedFrame) -> Vec<String> {
     let frames = match frame {
         OwnedFrame::Array(frames) => frames,
         frame => vec![frame],
     };
-    let keywords = frames.into_iter().filter_map(frame_into_string).collect();
-    Ok(Some((keywords, consumed)))
+    frames.into_iter().filter_map(frame_into_string).collect()
 }
 
 #[inline]
