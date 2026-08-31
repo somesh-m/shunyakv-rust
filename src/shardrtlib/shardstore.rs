@@ -1,24 +1,27 @@
 use std::hash::Hash;
 
 use crate::shardrtlib::storage::{
-    memorymanager::{MemoryError, MemoryStrategy},
+    evictionstrategy::EvictionStrategy,
+    memorymanager::{MemoryError, MemoryStats, MemoryStrategy},
     storagemanager::{StorageError, StorageManager},
 };
 
-pub struct ShardStore<K, T, S>
+pub struct ShardStore<K, T, M, E>
 where
-    S: MemoryStrategy<T>,
+    M: MemoryStrategy<T>,
+    E: EvictionStrategy<M::Handle>,
 {
-    storage: StorageManager<K, T, S>,
+    storage: StorageManager<K, T, M, E>,
 }
 
-impl<K, T, S> ShardStore<K, T, S>
+impl<K, T, M, E> ShardStore<K, T, M, E>
 where
     K: Eq + Hash,
-    S: MemoryStrategy<T>,
-    S::Handle: Copy,
+    M: MemoryStrategy<T>,
+    M::Handle: Eq,
+    E: EvictionStrategy<M::Handle>,
 {
-    pub fn new(storage: StorageManager<K, T, S>) -> Self {
+    pub fn new(storage: StorageManager<K, T, M, E>) -> Self {
         Self { storage }
     }
 
@@ -26,11 +29,15 @@ where
         self.storage.upsert(key, value)
     }
 
-    pub fn get(&self, key: &K) -> Option<&T> {
+    pub fn get(&mut self, key: &K) -> Option<&T> {
         self.storage.get(key)
     }
 
     pub fn remove(&mut self, key: &K) -> Result<(), MemoryError> {
         self.storage.remove(key)
+    }
+
+    pub fn stats(&self) -> MemoryStats {
+        self.storage.stats()
     }
 }

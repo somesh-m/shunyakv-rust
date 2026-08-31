@@ -5,29 +5,26 @@ use crate::shardrtlib::mesh::ShardMessage;
 use crate::shardrtlib::pending::PendingRequests;
 use crate::shardrtlib::readbufferpool::{BufferPool, PooledBuffer};
 use crate::shardrtlib::shardstore::ShardStore;
-use crate::shardrtlib::storage::memorymanager::MemoryManager;
-use crate::shardrtlib::storage::objectpool::ObjectPool;
+use crate::shardrtlib::storage::evictionmanager::EvictionManager;
+use crate::shardrtlib::storage::memorymanager::{MemoryManager, MemoryStats};
+use crate::shardrtlib::storage::objectpool::{ObjectPool, PoolHandle};
+use crate::shardrtlib::storage::sieve::Sieve;
 use crate::shardrtlib::storage::storagemanager::StorageManager;
 
-use super::core::{SystemInfo, fetch_core_info};
+use super::core::{SystemInfo, fetch_core_info, fetch_total_memory};
 use super::mesh::{Mesh, ShardEndpoints};
 use super::pin::pin_current_to_core;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::rc::Rc;
-use std::task::Poll::Pending;
-use std::thread::{self, JoinHandle};
-
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::thread::{self, JoinHandle};
 
 pub struct ForwardedMetric {
     pub count: u64,
     pub delay: f64,
 }
 
-type LocalShardStore = ShardStore<String, Value, ObjectPool<Value>>;
+type LocalShardStore = ShardStore<String, Value, ObjectPool<Value>, Sieve<PoolHandle>>;
 thread_local! {
     static CURRENT_SHARD_ID: Cell<Option<usize>> = const { Cell::new(None) };
     static CURRENT_CORE_ID: Cell<Option<usize>> = const { Cell::new(None) };
@@ -70,6 +67,10 @@ pub fn get_forwarded_metrics() -> ForwardedMetric {
         count: FORWARDED_COUNT.get(),
         delay: FORWARDED_DELAY.get(),
     }
+}
+
+pub fn get_stats() -> MemoryStats {
+    with_shard_store(|store| store.stats())
 }
 
 pub fn current_outbound(target_shard: usize) -> Sender<ShardMessage> {
@@ -128,10 +129,11 @@ struct ShardConfig {
 pub struct ShardConfigs {
     configs: Vec<ShardConfig>,
     shard_count: usize,
+    entry_count: usize,
 }
 
 // Build shard config
-pub fn build_shard_config(shard_count: usize) -> ShardConfigs {
+pub fn build_shard_config(shard_count: usize, entry_count: usize) -> ShardConfigs {
     let system_info: SystemInfo = fetch_core_info();
     let mut configs: Vec<ShardConfig> = Vec::new();
     if let Some(core_info) = system_info.core_info {
@@ -153,9 +155,17 @@ pub fn build_shard_config(shard_count: usize) -> ShardConfigs {
         .set(configs.len())
         .expect("shard count already initialized");
 
+    let entry_count = if entry_count == 0 {
+        usize::try_from(fetch_total_memory() / size_of::<Value>() as u64).unwrap_or(usize::MAX)
+            / shard_count
+    } else {
+        entry_count
+    };
+
     ShardConfigs {
         shard_count: configs.len(),
         configs,
+        entry_count,
     }
 }
 
@@ -198,9 +208,12 @@ impl ShardConfigs {
                     });
 
                     SHARD_STORE.with(|store| {
-                        let pool = ObjectPool::<Value>::new(1_000_000);
+                        let capacity = self.entry_count;
+                        let pool = ObjectPool::<Value>::new(capacity);
+                        let sieve = Sieve::new(capacity);
                         let memory = MemoryManager::new(pool);
-                        let storage = StorageManager::new(memory);
+                        let eviction = EvictionManager::new(sieve);
+                        let storage = StorageManager::new(memory, eviction);
                         let shard_store = ShardStore::new(storage);
 
                         *store.borrow_mut() = Some(shard_store);

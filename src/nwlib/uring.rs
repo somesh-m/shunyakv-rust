@@ -26,14 +26,16 @@ pub struct UringConfig {
     shard_count: usize,
     ip_addr: String,
     port: u16,
+    entrycount: usize,
 }
 
 impl UringConfig {
-    pub fn new(shard_count: usize, ip_addr: String, port: u16) -> Self {
+    pub fn new(shard_count: usize, ip_addr: String, port: u16, entrycount: usize) -> Self {
         UringConfig {
             shard_count,
             ip_addr,
             port,
+            entrycount,
         }
     }
 
@@ -44,8 +46,8 @@ impl UringConfig {
     {
         let body = Arc::new(body);
         let inbound_body = Arc::new(inbound_body);
-        let handles: Vec<std::thread::JoinHandle<()>> = build_shard_config(self.shard_count)
-            .spawn_shards(move |endpoints| {
+        let handles: Vec<std::thread::JoinHandle<()>> =
+            build_shard_config(self.shard_count, self.entrycount).spawn_shards(move |endpoints| {
                 let config = self.clone();
                 let body = body.clone();
                 let inbound_body = inbound_body.clone();

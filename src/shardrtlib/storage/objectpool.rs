@@ -1,6 +1,6 @@
 use crate::shardrtlib::storage::memorymanager::{MemoryError, MemoryStats, MemoryStrategy};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PoolHandle {
     index: usize,
 }

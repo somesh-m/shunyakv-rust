@@ -23,11 +23,3 @@ regex = "1.13.1"
 scopeguard = "1.2.0"
 testcontainers = "0.27.0"
 testcontainers-modules = { version = "0.15.0", features = ["redis"] }
-
-[[test]]
-name = "base_case"
-path = "tests/e2e/base_case.rs"
-
-[[test]]
-name = "base_perf"
-path = "tests/perf/base_perf.rs"

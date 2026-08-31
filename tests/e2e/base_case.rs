@@ -1,40 +1,19 @@
-use redis::{Commands, Connection};
-use std::{
-    process::{Child, Command, Stdio},
-    thread,
-    time::Duration,
-};
+#[path = "../common/mod.rs"]
+mod common;
 
-fn start_cache_server() -> Child {
-    Command::new(env!("CARGO_BIN_EXE_shard-rt"))
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("failed to start server")
-}
-
-fn connect() -> Connection {
-    let client =
-        redis::Client::open("redis://127.0.0.1:4444/").expect("failed to create Redis client");
-
-    for _ in 0..50 {
-        if let Ok(connection) = client.get_connection_with_timeout(Duration::from_secs(1)) {
-            return connection;
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-
-    panic!("server did not start listening on port 4444");
-}
+use common::{connect, start_cache_server};
+use redis::Commands;
 
 #[test]
 fn set_then_get_returns_the_value() {
-    let server_process = start_cache_server();
+    let host = "127.0.0.1";
+    let port = 4444;
+    let server_process = start_cache_server(host, port, 4, 0);
     let _process_guard = scopeguard::guard(server_process, |mut child| {
         let _ = child.kill();
         let _ = child.wait();
     });
-    let mut connection = connect();
+    let mut connection = connect(host, port);
     println!("Got connection");
 
     let res: String = connection.set("name", "somesh").unwrap();

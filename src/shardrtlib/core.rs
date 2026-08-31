@@ -110,6 +110,12 @@ pub fn fetch_core_info() -> SystemInfo {
     }
 }
 
+pub fn fetch_total_memory() -> u64 {
+    let mut sys = System::new();
+    sys.refresh_memory();
+    sys.total_memory() * 0.8 as u64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

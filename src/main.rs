@@ -1,5 +1,7 @@
+use clap::Parser;
 use shard_rt::cachelib::command::{Command, CommandError, Ownership};
 use shard_rt::cachelib::commands::commandexec::trigger_command;
+use shard_rt::cmdline::Config;
 use shard_rt::nwlib::uring::UringConfig;
 use shard_rt::shardrtlib::mesh::ShardMessage;
 use shard_rt::shardrtlib::shard::{
@@ -10,7 +12,13 @@ use std::time::Instant;
 use tokio::sync::oneshot;
 
 fn main() {
-    let server = UringConfig::new(4, "127.0.0.1".into(), 4444);
+    let config = Config::parse();
+    let server = UringConfig::new(
+        config.shard_count,
+        config.host.to_string(),
+        config.port,
+        config.pershardkey,
+    );
     server.start(handle_request, inbound_body);
 }
 
@@ -51,9 +59,15 @@ async fn send_to_all(command: Command) -> String {
     }
 
     let mut result = String::new();
+    result.push_str("[");
     for reply in replies {
         result.push_str(&receive_reply(reply).await);
+        result.push_str(",");
     }
+    if result.ends_with(',') {
+        result.pop();
+    }
+    result.push_str("]");
     result
 }
 
