@@ -20,7 +20,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 
 pub struct ForwardedMetric {
-    pub count: u64,
+    pub forwarded_count: u64,
     pub delay: f64,
 }
 
@@ -64,7 +64,7 @@ pub fn record_forwarded_delay(delta: f64) {
 
 pub fn get_forwarded_metrics() -> ForwardedMetric {
     ForwardedMetric {
-        count: FORWARDED_COUNT.get(),
+        forwarded_count: FORWARDED_COUNT.get(),
         delay: FORWARDED_DELAY.get(),
     }
 }

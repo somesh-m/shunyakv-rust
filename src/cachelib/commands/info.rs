@@ -10,7 +10,7 @@ pub fn handle_info(_command: Command) -> Result<String, CommandError> {
     Ok(json::object! {
         [shard_id.as_str()]: {
             delay: metrics.delay,
-            count: metrics.count,
+            forwarded_count: metrics.forwarded_count,
             capacity: memory_info.capacity,
             free_slots: memory_info.free_slots,
             used_slots: memory_info.used_slots,

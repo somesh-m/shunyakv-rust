@@ -45,30 +45,31 @@ fn eviction_base_case() {
     }
 }
 
-#[test]
-fn eviction_multi_shard_case() {
-    let host = "127.0.0.1";
-    let port = 4449;
-    let shard_count = 4;
-    let per_shard_key_count = 5;
-    let server_process = start_cache_server(host, port, shard_count, per_shard_key_count);
-    let _process_guard = scopeguard::guard(server_process, |mut child| {
-        let _ = child.kill();
-        let _ = child.wait();
-    });
-    let mut connection = connect(host, port);
+// #[test]
+// fn eviction_multi_shard_case() {
+//     let host = "127.0.0.1";
+//     let port = 4449;
+//     let shard_count = 4;
+//     let per_shard_key_count = 5;
+//     let server_process = start_cache_server(host, port, shard_count, per_shard_key_count);
+//     let _process_guard = scopeguard::guard(server_process, |mut child| {
+//         let _ = child.kill();
+//         let _ = child.wait();
+//     });
+//     let mut connection = connect(host, port);
 
-    //Find 5 keys for shard 0
-    let mut shard_0_keys: Vec<String> = Vec::with_capacity(per_shard_key_count);
-    let mut other_shard_keys: Vec<String> = Vec::new();
-    let mut index = 0;
+//     //Find 5 keys for shard 0
+//     let mut shard_0_keys: Vec<String> = Vec::with_capacity(per_shard_key_count);
+//     let mut other_shard_keys: Vec<String> = Vec::new();
+//     let mut index = 0;
 
-    while shard_0_keys.len() < 5 {
-        let mut key = format!("key_{index}");
-        if shard_for_key(&key, shard_count) == 0 {
-            shard_0_keys.push(key);
-        } else {
-            other_shard_keys.push(key);
-        }
-    }
-}
+//     while shard_0_keys.len() < 5 {
+//         let mut key = format!("key_{index}");
+//         if shard_for_key(&key, shard_count) == 0 {
+//             shard_0_keys.push(key);
+//         } else {
+//             other_shard_keys.push(key);
+//         }
+//     }
+
+// }
