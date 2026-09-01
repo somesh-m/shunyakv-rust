@@ -17,21 +17,6 @@ use crate::{
     nwlib::resp::{decode_command, encode_frame, frame_into_keywords},
 };
 
-pub struct Topology {
-    addr: String,
-    start: usize,
-    end: usize,
-}
-
-pub struct TopologyMap {
-    topology_map: Vec<Topology>,
-}
-
-pub struct InternalServerState {
-    pub current_topology: RwLock<TopologyMap>, // schema_version, epoch, nodes
-    pub cluster_token: String,                 // pre-shared secret, loaded from config/env
-}
-
 const READ_BUFFER_SIZE: usize = 1024;
 const MAX_FRAME_SIZE: usize = 1024 * 1024;
 

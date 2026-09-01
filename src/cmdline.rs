@@ -1,7 +1,15 @@
 use clap::{Args, FromArgMatches, error::ErrorKind};
-use std::{fs, net::Ipv4Addr, path::PathBuf, sync::OnceLock};
+use socket2::Socket;
+use std::{
+    collections::HashMap,
+    fs,
+    net::{Ipv4Addr, SocketAddr},
+    path::PathBuf,
+    sync::{Mutex, OnceLock},
+};
 
 pub static SYSTEM_CONFIG: OnceLock<Config> = OnceLock::new();
+pub static CLUSTER_TOPOLOGY: OnceLock<Mutex<Topology>> = OnceLock::new();
 
 #[derive(Debug, PartialEq)]
 pub struct KeySlot {
@@ -24,6 +32,30 @@ impl Default for KeySlot {
     }
 }
 
+#[derive(Debug)]
+pub struct PeerNode {
+    addr: SocketAddr,
+    max_memory: usize,
+    shard_count: usize,
+    key_slot: KeySlot,
+    peer_type: PeerType,
+}
+
+#[derive(Debug)]
+enum PeerType {
+    Owner,
+    Remote,
+}
+
+impl PeerType {
+    const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::Remote => "remote",
+        }
+    }
+}
+
 #[derive(Args, Debug, PartialEq)]
 struct CliArgs {
     /// Path to the server configuration file
@@ -39,6 +71,56 @@ struct CliArgs {
     port: u16,
 }
 
+#[derive(Debug)]
+pub struct Topology {
+    topology: HashMap<uuid::Uuid, PeerNode>,
+}
+
+impl Topology {
+    pub(crate) fn from_json(value: &str) -> Option<Self> {
+        let value = json::parse(value).ok()?;
+        let mut topology = HashMap::with_capacity(value.len());
+
+        for (node_id, peer) in value.entries() {
+            topology.insert(
+                node_id.parse().ok()?,
+                PeerNode {
+                    addr: peer["addr"].as_str()?.parse().ok()?,
+                    max_memory: peer["max_memory"].as_usize()?,
+                    shard_count: peer["shard_count"].as_usize()?,
+                    key_slot: KeySlot {
+                        start: peer["key_start"].as_str()?.parse().ok()?,
+                        end: peer["key_end"].as_str()?.parse().ok()?,
+                    },
+                    peer_type: match peer["peer_type"].as_str()? {
+                        "owner" => PeerType::Owner,
+                        "remote" => PeerType::Remote,
+                        _ => return None,
+                    },
+                },
+            );
+        }
+
+        Some(Self { topology })
+    }
+
+    pub(crate) fn to_json(&self) -> String {
+        let mut response = json::JsonValue::new_object();
+        for (node_id, peer) in &self.topology {
+            response[node_id.to_string()] = json::object! {
+                addr: peer.addr.to_string(),
+                max_memory: peer.max_memory,
+                shard_count: peer.shard_count,
+                key_start: peer.key_slot.start.to_string(),
+                key_end: peer.key_slot.end.to_string(),
+                peer_type: peer.peer_type.as_str(),
+            };
+        }
+
+        response.dump()
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Config {
     pub shard_count: usize,
@@ -46,6 +128,7 @@ pub struct Config {
     pub host: Ipv4Addr,
     pub port: u16,
     pub key_slot: KeySlot,
+    pub nodeId: uuid::Uuid,
 }
 
 impl Config {
@@ -77,12 +160,34 @@ impl Config {
         let (shard_count, max_memory) = parse_config_file(&contents)
             .map_err(|error| command.error(ErrorKind::ValueValidation, error))?;
 
+        let node_id = match fs::read_to_string("node.id") {
+            Ok(contents) => contents.trim().parse::<uuid::Uuid>().map_err(|error| {
+                command.error(
+                    ErrorKind::ValueValidation,
+                    format!("invalid node ID in node.id: {error}"),
+                )
+            })?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let node_id = uuid::Uuid::new_v4();
+                fs::write("node.id", node_id.to_string()).map_err(|error| {
+                    command.error(ErrorKind::Io, format!("failed to write node.id: {error}"))
+                })?;
+                node_id
+            }
+            Err(error) => {
+                return Err(
+                    command.error(ErrorKind::Io, format!("failed to read node.id: {error}"))
+                );
+            }
+        };
+
         Ok(Self {
             shard_count,
             max_memory,
             host: cli.host,
             port: cli.port,
             key_slot: KeySlot::default(),
+            nodeId: node_id,
         })
     }
 }

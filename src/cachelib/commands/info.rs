@@ -45,6 +45,7 @@ pub fn fetch_system_info() -> Result<String, CommandError> {
         port: config.port,
         key_start: config.key_slot.start.to_string(),
         key_end: config.key_slot.end.to_string(),
+        node_id: config.nodeId.to_string(),
     }
     .dump())
 }
