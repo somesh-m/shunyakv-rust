@@ -1,3 +1,4 @@
+use shard_rt::admin::adminserver::admin_listen;
 use shard_rt::cachelib::command::{Command, CommandError, Ownership};
 use shard_rt::cachelib::commands::commandexec::trigger_command;
 use shard_rt::cmdline::{Config, SYSTEM_CONFIG};
@@ -15,7 +16,17 @@ fn main() {
     SYSTEM_CONFIG
         .set(config)
         .expect("Failed to store global config");
-
+    let _admin_server = std::thread::spawn(|| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("Failed to create admin server runtime")
+            .block_on(async {
+                if let Err(error) = admin_listen().await {
+                    eprintln!("Admin server failed: {error}");
+                }
+            });
+    });
     let server = UringConfig::new();
     server.start(handle_request, inbound_body);
 }

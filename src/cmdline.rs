@@ -3,6 +3,27 @@ use std::{fs, net::Ipv4Addr, path::PathBuf, sync::OnceLock};
 
 pub static SYSTEM_CONFIG: OnceLock<Config> = OnceLock::new();
 
+#[derive(Debug, PartialEq)]
+pub struct KeySlot {
+    pub start: u128,
+    pub end: u128,
+}
+
+impl KeySlot {
+    pub fn width(&self) -> u128 {
+        self.end - self.start + 1
+    }
+}
+
+impl Default for KeySlot {
+    fn default() -> Self {
+        Self {
+            start: 0,
+            end: u64::MAX as u128 + 1,
+        }
+    }
+}
+
 #[derive(Args, Debug, PartialEq)]
 struct CliArgs {
     /// Path to the server configuration file
@@ -24,6 +45,7 @@ pub struct Config {
     pub max_memory: usize,
     pub host: Ipv4Addr,
     pub port: u16,
+    pub key_slot: KeySlot,
 }
 
 impl Config {
@@ -60,6 +82,7 @@ impl Config {
             max_memory,
             host: cli.host,
             port: cli.port,
+            key_slot: KeySlot::default(),
         })
     }
 }

@@ -18,7 +18,7 @@ redis-protocol = "6.0.0"
 socket2 = {version = "0.6.5", features = ["all"]}
 sysinfo = "0.39.6"
 timed = "0.2.1"
-tokio = { version = "1.53.1", features = ["macros", "rt"] }
+tokio = { version = "1.53.1", features = ["io-util", "macros", "rt"] }
 tokio-uring = "0.5.0"
 
 [dev-dependencies]

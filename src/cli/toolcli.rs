@@ -2,6 +2,7 @@ mod connectnode;
 use std::net::SocketAddr;
 
 use clap::{Parser, Subcommand};
+use shard_rt::cmdline::KeySlot;
 
 #[derive(Parser, Debug)]
 #[command(name = "shunyakv-cli")]
@@ -56,12 +57,6 @@ struct PeerNode {
     max_memory: usize,
     shard_count: usize,
     key_slot: KeySlot,
-}
-
-#[derive(Default, Debug)]
-struct KeySlot {
-    start: usize,
-    end: usize,
 }
 
 fn main() {

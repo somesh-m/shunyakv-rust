@@ -4,7 +4,7 @@ use tokio::io;
 use tokio_uring::net::TcpStream;
 
 use crate::PeerNode;
-use shard_rt::nwlib::resp;
+use shard_rt::{cmdline::KeySlot, nwlib::resp};
 
 async fn connect_to_peer(addr: SocketAddr) -> io::Result<TcpStream> {
     TcpStream::connect(addr).await
@@ -92,7 +92,7 @@ pub(super) async fn verify_node(addresses: Vec<SocketAddr>) -> io::Result<Vec<Pe
                         addr,
                         max_memory,
                         shard_count,
-                        key_slot: crate::KeySlot::default(),
+                        key_slot: KeySlot::default(),
                     })
                 } else {
                     Err(io::Error::new(
@@ -108,7 +108,71 @@ pub(super) async fn verify_node(addresses: Vec<SocketAddr>) -> io::Result<Vec<Pe
     for check in checks {
         peers.push(check.await.map_err(io::Error::other)??);
     }
-    Ok(peers)
+    Ok(partition_cluster(peers))
+}
+
+pub fn partition_cluster(mut nodes: Vec<PeerNode>) -> Vec<PeerNode> {
+    assert!(!nodes.is_empty(), "need at least one node");
+    for n in &nodes {
+        assert!(n.shard_count > 0, "node {} has zero shards", n.addr);
+    }
+
+    let full_range = KeySlot {
+        start: 0,
+        end: u64::MAX as u128,
+    };
+
+    // Node weight = capacity contributed = per-shard memory * number of shards.
+    let node_weights: Vec<u128> = nodes
+        .iter()
+        .map(|n| n.max_memory as u128 * n.shard_count as u128)
+        .collect();
+
+    let node_ranges = partition_by_weight(full_range, &node_weights);
+
+    for (node, range) in nodes.iter_mut().zip(node_ranges) {
+        node.key_slot = range;
+    }
+
+    nodes
+}
+
+/// Generic weighted partitioner: splits `range` into `weights.len()`
+/// contiguous sub-ranges proportional to each weight.
+///
+/// Overflow-safe: computes `quotient = range_width / total_weight` once,
+/// then `boundary = quotient * cumulative_weight`, so the multiply never
+/// exceeds `range_width`. The last piece absorbs the integer-division
+/// remainder so the final boundary always lands exactly on `range.end`.
+fn partition_by_weight(range: KeySlot, weights: &[u128]) -> Vec<KeySlot> {
+    assert!(!weights.is_empty(), "need at least one weight");
+    let total_weight: u128 = weights.iter().sum();
+    assert!(total_weight > 0, "total weight must be non-zero");
+
+    let width = range.width();
+    let quotient = width / total_weight;
+
+    let mut out = Vec::with_capacity(weights.len());
+    let mut cumulative_weight: u128 = 0;
+    let mut next_start = range.start;
+
+    for (i, &w) in weights.iter().enumerate() {
+        cumulative_weight += w;
+        let is_last = i == weights.len() - 1;
+
+        let start = next_start;
+        let end = if is_last {
+            range.end
+        } else {
+            let offset = quotient * cumulative_weight; // width consumed so far
+            range.start + offset - 1
+        };
+
+        out.push(KeySlot { start, end });
+        next_start = end + 1;
+    }
+
+    out
 }
 
 #[cfg(test)]

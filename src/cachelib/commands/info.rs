@@ -35,7 +35,7 @@ pub fn handle_info(command: Command) -> Result<String, CommandError> {
     }
 }
 
-fn fetch_system_info() -> Result<String, CommandError> {
+pub fn fetch_system_info() -> Result<String, CommandError> {
     let config = SYSTEM_CONFIG.get().ok_or(CommandError::StorageFailure)?;
 
     Ok(json::object! {
@@ -43,6 +43,8 @@ fn fetch_system_info() -> Result<String, CommandError> {
         max_memory: config.max_memory,
         host: config.host.to_string(),
         port: config.port,
+        key_start: config.key_slot.start.to_string(),
+        key_end: config.key_slot.end.to_string(),
     }
     .dump())
 }
