@@ -10,7 +10,9 @@ core_affinity = "0.8.3"
 crossbeam-channel = "0.5.16"
 fnv = "1.0.7"
 json = "0.12.4"
+openraft = { version = "0.9.25", features = ["serde"] }
 redis-protocol = "6.0.0"
+serde = { version = "1.0.229", features = ["derive"] }
 socket2 = {version = "0.6.5", features = ["all"]}
 sysinfo = "0.39.6"
 timed = "0.2.1"
