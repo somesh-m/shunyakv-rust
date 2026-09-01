@@ -180,19 +180,29 @@ impl Command {
             }
 
             "INFO" => {
-                if n_args < 1 {
+                if n_args != 2 {
                     return Err(CommandError::WrongArity {
                         name: "INFO".into(),
-                        expected: "1",
+                        expected: "2",
                         got: n_args,
                     });
                 }
 
+                let subtype = iter.next().unwrap();
+                let ownership = match subtype.to_ascii_uppercase().as_str() {
+                    "SYSTEM" => Ownership::Local,
+                    "SHARD" => Ownership::Scatter,
+                    unknown => {
+                        return Err(CommandError::UnknownCommand {
+                            name: format!("INFO {unknown}"),
+                        });
+                    }
+                };
                 let command = Command {
                     kind: CommandKind::Info,
                     key: None,
-                    args: vec![],
-                    ownership: Ownership::Scatter,
+                    args: vec![subtype.to_ascii_uppercase()],
+                    ownership,
                 };
                 Ok(command)
             }

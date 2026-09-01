@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 
+[[bin]]
+name = "shunyakv-cli"
+path = "src/cli/toolcli.rs"
+
 [dependencies]
 clap = { version = "4.6.6", features = ["derive"] }
 core_affinity = "0.8.3"

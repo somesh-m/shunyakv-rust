@@ -1,7 +1,6 @@
-use clap::Parser;
 use shard_rt::cachelib::command::{Command, CommandError, Ownership};
 use shard_rt::cachelib::commands::commandexec::trigger_command;
-use shard_rt::cmdline::Config;
+use shard_rt::cmdline::{Config, SYSTEM_CONFIG};
 use shard_rt::nwlib::uring::UringConfig;
 use shard_rt::shardrtlib::mesh::ShardMessage;
 use shard_rt::shardrtlib::shard::{
@@ -12,13 +11,12 @@ use std::time::Instant;
 use tokio::sync::oneshot;
 
 fn main() {
-    let config = Config::parse();
-    let server = UringConfig::new(
-        config.shard_count,
-        config.host.to_string(),
-        config.port,
-        config.pershardkey,
-    );
+    let config: Config = Config::parse();
+    SYSTEM_CONFIG
+        .set(config)
+        .expect("Failed to store global config");
+
+    let server = UringConfig::new();
     server.start(handle_request, inbound_body);
 }
 

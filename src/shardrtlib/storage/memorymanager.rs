@@ -9,6 +9,8 @@ pub enum MemoryError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MemoryStats {
     pub capacity: usize,
+    pub used_memory: usize,
+    pub memory_limit: usize,
     pub free_slots: usize,
     pub used_slots: usize,
 }

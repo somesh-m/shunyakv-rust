@@ -1,4 +1,5 @@
 use crate::shardrtlib::storage::memorymanager::{MemoryError, MemoryStats, MemoryStrategy};
+use std::mem::size_of;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PoolHandle {
@@ -61,10 +62,14 @@ impl<T> MemoryStrategy<T> for ObjectPool<T> {
     }
 
     fn stats(&self) -> MemoryStats {
+        let used_slots = self.slots.len() - self.free.len();
+        let slot_size = size_of::<T>();
         MemoryStats {
             capacity: self.slots.len(),
+            used_memory: used_slots.saturating_mul(slot_size),
+            memory_limit: self.slots.len().saturating_mul(slot_size),
             free_slots: self.free.len(),
-            used_slots: self.slots.len() - self.free.len(),
+            used_slots,
         }
     }
 }

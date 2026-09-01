@@ -1,0 +1,173 @@
+use std::net::SocketAddr;
+
+use tokio::io;
+use tokio_uring::net::TcpStream;
+
+use crate::PeerNode;
+use shard_rt::nwlib::resp;
+
+async fn connect_to_peer(addr: SocketAddr) -> io::Result<TcpStream> {
+    TcpStream::connect(addr).await
+}
+
+async fn connect_to_all(addresses: &[SocketAddr]) -> io::Result<Vec<TcpStream>> {
+    let connections: Vec<_> = addresses
+        .iter()
+        .map(|&addr| tokio_uring::spawn(connect_to_peer(addr)))
+        .collect();
+
+    let mut streams = Vec::with_capacity(connections.len());
+    for connection in connections {
+        let stream = connection.await.map_err(io::Error::other)??;
+        streams.push(stream);
+    }
+
+    Ok(streams)
+}
+
+async fn read_response(stream: &TcpStream) -> io::Result<Vec<String>> {
+    let mut response = Vec::with_capacity(16);
+    let mut buffer = vec![0; 16];
+
+    loop {
+        let (result, returned_buffer) = stream.read(buffer).await;
+        buffer = returned_buffer;
+        let bytes_read = result?;
+        if bytes_read == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "connection closed before receiving a response",
+            ));
+        }
+        response.extend_from_slice(&buffer[..bytes_read]);
+
+        match resp::decode_keywords(&response) {
+            Ok(Some((reply, _))) => return Ok(reply),
+            Ok(None) => {}
+            Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidData, error)),
+        }
+    }
+}
+
+async fn send_command<B>(stream: &TcpStream, arguments: &[B]) -> io::Result<Vec<String>>
+where
+    B: AsRef<[u8]>,
+{
+    let command = resp::encode_command(arguments)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let (result, _) = stream.write_all(command).await;
+    result?;
+    read_response(stream).await
+}
+
+pub(super) async fn verify_node(addresses: Vec<SocketAddr>) -> io::Result<Vec<PeerNode>> {
+    let streams = connect_to_all(&addresses).await?;
+    let checks: Vec<_> = streams
+        .into_iter()
+        .zip(addresses)
+        .map(|(stream, addr)| {
+            tokio_uring::spawn(async move {
+                let response =
+                    send_command(&stream, &[b"INFO".as_slice(), b"SYSTEM".as_slice()]).await?;
+                let system_info = response.first().ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "empty INFO SYSTEM response")
+                })?;
+                let system_info = json::parse(system_info)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                let max_memory = system_info["max_memory"].as_usize().ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "INFO SYSTEM response is missing max_memory",
+                    )
+                })?;
+                let shard_count = system_info["shard_count"].as_usize().ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "INFO SYSTEM response is missing shard_count",
+                    )
+                })?;
+
+                if send_command(&stream, &[b"PING"]).await? == ["Pong"] {
+                    Ok(PeerNode {
+                        addr,
+                        max_memory,
+                        shard_count,
+                        key_slot: crate::KeySlot::default(),
+                    })
+                } else {
+                    Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "peer did not respond with Pong",
+                    ))
+                }
+            })
+        })
+        .collect();
+
+    let mut peers = Vec::with_capacity(checks.len());
+    for check in checks {
+        peers.push(check.await.map_err(io::Error::other)??);
+    }
+    Ok(peers)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+        time::Duration,
+    };
+
+    use super::*;
+
+    #[test]
+    fn read_response_decodes_fragmented_pong() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.write_all(b"$4\r\nPO").unwrap();
+            thread::sleep(Duration::from_millis(10));
+            stream.write_all(b"NG\r\n").unwrap();
+        });
+
+        let response = tokio_uring::start(async move {
+            let stream = TcpStream::connect(address).await?;
+            read_response(&stream).await
+        })
+        .unwrap();
+
+        server.join().unwrap();
+        assert_eq!(response, ["PONG"]);
+    }
+
+    #[test]
+    fn verify_node_stores_system_info_in_peer() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+
+            let mut info_command = [0; 26];
+            stream.read_exact(&mut info_command).unwrap();
+            assert_eq!(&info_command, b"*2\r\n$4\r\nINFO\r\n$6\r\nSYSTEM\r\n");
+
+            let system_info = r#"{"shard_count":4,"max_memory":1048576}"#;
+            write!(stream, "${}\r\n{}\r\n", system_info.len(), system_info).unwrap();
+
+            let mut ping_command = [0; 14];
+            stream.read_exact(&mut ping_command).unwrap();
+            assert_eq!(&ping_command, b"*1\r\n$4\r\nPING\r\n");
+            stream.write_all(b"$4\r\nPONG\r\n").unwrap();
+        });
+
+        let peers = tokio_uring::start(async move { verify_node(vec![address]).await }).unwrap();
+
+        server.join().unwrap();
+        assert_eq!(peers[0].addr, address);
+        assert_eq!(peers[0].max_memory, 1_048_576);
+        assert_eq!(peers[0].shard_count, 4);
+    }
+}

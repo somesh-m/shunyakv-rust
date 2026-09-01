@@ -4,6 +4,7 @@ use tokio_uring::net::{TcpListener, TcpStream};
 
 use crate::{
     cachelib::command::{Command, CommandError},
+    cmdline::SYSTEM_CONFIG,
     nwlib::{
         resp::{decode_command, encode_frame, frame_into_keywords},
         socket,
@@ -26,16 +27,19 @@ pub struct UringConfig {
     shard_count: usize,
     ip_addr: String,
     port: u16,
-    entrycount: usize,
+    max_memory: usize,
 }
 
 impl UringConfig {
-    pub fn new(shard_count: usize, ip_addr: String, port: u16, entrycount: usize) -> Self {
+    pub fn new() -> Self {
+        let config = SYSTEM_CONFIG
+            .get()
+            .expect("system config must be initialized before UringConfig");
         UringConfig {
-            shard_count,
-            ip_addr,
-            port,
-            entrycount,
+            shard_count: config.shard_count,
+            ip_addr: config.host.to_string(),
+            port: config.port,
+            max_memory: config.max_memory,
         }
     }
 
@@ -47,7 +51,7 @@ impl UringConfig {
         let body = Arc::new(body);
         let inbound_body = Arc::new(inbound_body);
         let handles: Vec<std::thread::JoinHandle<()>> =
-            build_shard_config(self.shard_count, self.entrycount).spawn_shards(move |endpoints| {
+            build_shard_config(self.shard_count, self.max_memory).spawn_shards(move |endpoints| {
                 let config = self.clone();
                 let body = body.clone();
                 let inbound_body = inbound_body.clone();

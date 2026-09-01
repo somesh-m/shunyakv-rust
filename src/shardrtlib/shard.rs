@@ -133,7 +133,7 @@ pub struct ShardConfigs {
 }
 
 // Build shard config
-pub fn build_shard_config(shard_count: usize, entry_count: usize) -> ShardConfigs {
+pub fn build_shard_config(shard_count: usize, max_memory: usize) -> ShardConfigs {
     let system_info: SystemInfo = fetch_core_info();
     let mut configs: Vec<ShardConfig> = Vec::new();
     if let Some(core_info) = system_info.core_info {
@@ -155,12 +155,9 @@ pub fn build_shard_config(shard_count: usize, entry_count: usize) -> ShardConfig
         .set(configs.len())
         .expect("shard count already initialized");
 
-    let entry_count = if entry_count == 0 {
-        usize::try_from(fetch_total_memory() / size_of::<Value>() as u64).unwrap_or(usize::MAX)
-            / shard_count
-    } else {
-        entry_count
-    };
+    let entry_count = usize::try_from(fetch_total_memory(max_memory) / size_of::<Value>() as u64)
+        .unwrap_or(usize::MAX)
+        / shard_count;
 
     ShardConfigs {
         shard_count: configs.len(),
