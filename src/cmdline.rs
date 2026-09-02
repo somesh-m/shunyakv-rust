@@ -2,59 +2,67 @@ use clap::{Args, FromArgMatches, error::ErrorKind};
 use socket2::Socket;
 use std::{
     collections::HashMap,
-    fs,
+    fs::{self, read_to_string},
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
     sync::{Mutex, OnceLock},
 };
 
+use crate::{
+    cluster::topology::topologywriter::init_topology,
+    utility::{
+        nodeid::{get_node_id, update_node_id},
+        version::{get_version, update_topology_version},
+    },
+};
+
 pub static SYSTEM_CONFIG: OnceLock<Config> = OnceLock::new();
-pub static CLUSTER_TOPOLOGY: OnceLock<Mutex<Topology>> = OnceLock::new();
+// pub static CLUSTER_TOPOLOGY: OnceLock<Mutex<Topology>> = OnceLock::new();
 
-#[derive(Debug, PartialEq)]
-pub struct KeySlot {
-    pub start: u128,
-    pub end: u128,
-}
+// #[derive(Debug, PartialEq)]
+// pub struct KeySlot {
+//     pub start: u128,
+//     pub end: u128,
+// }
 
-impl KeySlot {
-    pub fn width(&self) -> u128 {
-        self.end - self.start + 1
-    }
-}
+// impl KeySlot {
+//     pub fn width(&self) -> u128 {
+//         self.end - self.start + 1
+//     }
+// }
 
-impl Default for KeySlot {
-    fn default() -> Self {
-        Self {
-            start: 0,
-            end: u64::MAX as u128 + 1,
-        }
-    }
-}
+// impl Default for KeySlot {
+//     fn default() -> Self {
+//         Self {
+//             start: 0,
+//             end: u64::MAX as u128 + 1,
+//         }
+//     }
+// }
 
-#[derive(Debug)]
-pub struct PeerNode {
-    addr: SocketAddr,
-    max_memory: usize,
-    shard_count: usize,
-    key_slot: KeySlot,
-    peer_type: PeerType,
-}
+// #[derive(Debug)]
+// pub struct PeerNode {
+//     addr: SocketAddr,
+//     max_memory: usize,
+//     shard_count: usize,
+//     key_slot: KeySlot,
+//     peer_type: PeerType,
+// }
 
-#[derive(Debug)]
-enum PeerType {
-    Owner,
-    Remote,
-}
+// #[derive(Debug)]
+// enum PeerType {
+//     Owner,
+//     Remote,
+// }
 
-impl PeerType {
-    const fn as_str(&self) -> &'static str {
-        match self {
-            Self::Owner => "owner",
-            Self::Remote => "remote",
-        }
-    }
-}
+// impl PeerType {
+//     const fn as_str(&self) -> &'static str {
+//         match self {
+//             Self::Owner => "owner",
+//             Self::Remote => "remote",
+//         }
+//     }
+// }
 
 #[derive(Args, Debug, PartialEq)]
 struct CliArgs {
@@ -71,64 +79,14 @@ struct CliArgs {
     port: u16,
 }
 
-#[derive(Debug)]
-pub struct Topology {
-    topology: HashMap<uuid::Uuid, PeerNode>,
-}
-
-impl Topology {
-    pub(crate) fn from_json(value: &str) -> Option<Self> {
-        let value = json::parse(value).ok()?;
-        let mut topology = HashMap::with_capacity(value.len());
-
-        for (node_id, peer) in value.entries() {
-            topology.insert(
-                node_id.parse().ok()?,
-                PeerNode {
-                    addr: peer["addr"].as_str()?.parse().ok()?,
-                    max_memory: peer["max_memory"].as_usize()?,
-                    shard_count: peer["shard_count"].as_usize()?,
-                    key_slot: KeySlot {
-                        start: peer["key_start"].as_str()?.parse().ok()?,
-                        end: peer["key_end"].as_str()?.parse().ok()?,
-                    },
-                    peer_type: match peer["peer_type"].as_str()? {
-                        "owner" => PeerType::Owner,
-                        "remote" => PeerType::Remote,
-                        _ => return None,
-                    },
-                },
-            );
-        }
-
-        Some(Self { topology })
-    }
-
-    pub(crate) fn to_json(&self) -> String {
-        let mut response = json::JsonValue::new_object();
-        for (node_id, peer) in &self.topology {
-            response[node_id.to_string()] = json::object! {
-                addr: peer.addr.to_string(),
-                max_memory: peer.max_memory,
-                shard_count: peer.shard_count,
-                key_start: peer.key_slot.start.to_string(),
-                key_end: peer.key_slot.end.to_string(),
-                peer_type: peer.peer_type.as_str(),
-            };
-        }
-
-        response.dump()
-    }
-}
-
 #[derive(Debug, PartialEq)]
 pub struct Config {
     pub shard_count: usize,
     pub max_memory: usize,
     pub host: Ipv4Addr,
     pub port: u16,
-    pub key_slot: KeySlot,
-    pub nodeId: uuid::Uuid,
+    pub node_id: uuid::Uuid,
+    pub is_cluster: bool,
 }
 
 impl Config {
@@ -150,51 +108,49 @@ impl Config {
                 .about("A sharded, Redis-compatible cache server"),
         );
         let matches = command.clone().try_get_matches_from_mut(args)?;
-        let cli = CliArgs::from_arg_matches(&matches)?;
+        let cli: CliArgs = CliArgs::from_arg_matches(&matches)?;
         let contents = fs::read_to_string(&cli.config).map_err(|error| {
             command.error(
                 ErrorKind::Io,
                 format!("failed to read {}: {error}", cli.config.display()),
             )
         })?;
-        let (shard_count, max_memory) = parse_config_file(&contents)
+        let (shard_count, max_memory, is_cluster) = parse_config_file(&contents)
             .map_err(|error| command.error(ErrorKind::ValueValidation, error))?;
 
-        let node_id = match fs::read_to_string("node.id") {
-            Ok(contents) => contents.trim().parse::<uuid::Uuid>().map_err(|error| {
-                command.error(
-                    ErrorKind::ValueValidation,
-                    format!("invalid node ID in node.id: {error}"),
-                )
-            })?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let node_id = uuid::Uuid::new_v4();
-                fs::write("node.id", node_id.to_string()).map_err(|error| {
-                    command.error(ErrorKind::Io, format!("failed to write node.id: {error}"))
-                })?;
-                node_id
+        let node_id;
+        if let Some(id) = get_node_id() {
+            node_id = id;
+        } else {
+            node_id = match update_node_id() {
+                Ok(uuid) => uuid,
+                Err(error) => {
+                    return Err(
+                        command.error(ErrorKind::Io, format!("failed to update node.id: {error}"))
+                    );
+                }
             }
-            Err(error) => {
-                return Err(
-                    command.error(ErrorKind::Io, format!("failed to read node.id: {error}"))
-                );
-            }
-        };
+        }
+
+        if is_cluster {
+            let topology_handle = init_topology(PathBuf::from("cluster.topology"));
+        }
 
         Ok(Self {
             shard_count,
             max_memory,
             host: cli.host,
             port: cli.port,
-            key_slot: KeySlot::default(),
-            nodeId: node_id,
+            node_id: node_id,
+            is_cluster: is_cluster,
         })
     }
 }
 
-fn parse_config_file(contents: &str) -> Result<(usize, usize), String> {
+fn parse_config_file(contents: &str) -> Result<(usize, usize, bool), String> {
     let mut shard_count = None;
     let mut max_memory = None;
+    let mut is_cluster = false;
 
     for (line_number, raw_line) in contents.lines().enumerate() {
         let line = raw_line
@@ -228,6 +184,11 @@ fn parse_config_file(contents: &str) -> Result<(usize, usize), String> {
                     format!("invalid max memory on line {}: {error}", line_number + 1)
                 })?);
             }
+            "cluster_enabled" | "cluster-enabled" | "cluster-mode" | "cluster_mode" => {
+                if value.to_ascii_lowercase() == "yes" || value.to_ascii_lowercase() == "true" {
+                    is_cluster = true;
+                }
+            }
             _ => {
                 return Err(format!(
                     "unknown configuration key '{key}' on line {}",
@@ -240,6 +201,7 @@ fn parse_config_file(contents: &str) -> Result<(usize, usize), String> {
     Ok((
         shard_count.ok_or_else(|| "missing shard_count in configuration".to_string())?,
         max_memory.ok_or_else(|| "missing max_memory in configuration".to_string())?,
+        is_cluster,
     ))
 }
 

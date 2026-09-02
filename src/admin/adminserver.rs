@@ -1,5 +1,6 @@
 use std::sync::RwLock;
 
+use clap::parser::ValueSource::CommandLine;
 use redis_protocol::resp2::types::OwnedFrame;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -7,6 +8,7 @@ use tokio::{
 };
 
 use crate::{
+    admin::topology::handle_topology,
     cachelib::{
         command::{Command, CommandError, CommandKind, Ownership},
         commands::{
@@ -165,6 +167,24 @@ async fn consume(command: Vec<String>) -> Result<String, CommandError> {
             };
 
             return handle_info(command);
+        }
+        "TOPOLOGY" => {
+            if n_args < 2 {
+                return Err(CommandError::WrongArity {
+                    name: "TOPOLOGY".into(),
+                    expected: "2",
+                    got: n_args,
+                });
+            }
+
+            let command = Command {
+                kind: CommandKind::Topology,
+                key: None,
+                args: vec![iter.next().unwrap()],
+                ownership: Ownership::Local,
+            };
+
+            return handle_topology(command);
         }
         unknown => Err(CommandError::UnknownCommand {
             name: unknown.into(),

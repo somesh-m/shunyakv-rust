@@ -35,7 +35,7 @@ async fn read_response(stream: &TcpStream) -> io::Result<Vec<String>> {
         let bytes_read = result?;
         if bytes_read == 0 {
             return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
+                io::ErrorKindErrorKind::UnexpectedEof,
                 "connection closed before receiving a response",
             ));
         }
@@ -87,7 +87,7 @@ pub(super) async fn verify_node(addresses: Vec<SocketAddr>) -> io::Result<Vec<Pe
                     )
                 })?;
 
-                if send_command(&stream, &[b"PING"]).await? == ["Pong"] {
+                if send_command(&stream, &[b"PING"]).await? == ["PONG"] {
                     Ok(PeerNode {
                         addr,
                         max_memory,

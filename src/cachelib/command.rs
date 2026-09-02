@@ -64,6 +64,7 @@ pub enum CommandKind {
     Info,
     Command,
     Shard,
+    Topology,
 }
 
 impl Command {

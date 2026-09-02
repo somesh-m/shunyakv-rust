@@ -9,18 +9,23 @@ name = "shunyakv-cli"
 path = "src/cli/toolcli.rs"
 
 [dependencies]
+arc-swap = "1.9.2"
 clap = { version = "4.6.6", features = ["derive"] }
 core_affinity = "0.8.3"
 crossbeam-channel = "0.5.16"
+env_logger = "0.11.11"
 fnv = "1.0.7"
 json = "0.12.4"
+log = "0.4.34"
 redis-protocol = "6.0.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
 socket2 = {version = "0.6.5", features = ["all"]}
 sysinfo = "0.39.6"
 timed = "0.2.1"
 tokio = { version = "1.53.1", features = ["io-util", "macros", "rt"] }
 tokio-uring = "0.5.0"
-uuid = { version = "1.26.0", features = ["v4"] }
+uuid = { version = "1.26.0", features = ["v4", "serde"] }
 
 [dev-dependencies]
 redis = "1.6.0"

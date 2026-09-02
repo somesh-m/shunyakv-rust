@@ -29,3 +29,14 @@ fn handle_topology_set(command: Command) -> Result<String, CommandError> {
     *topology = value;
     Ok("Ok".into())
 }
+
+pub fn handle_topology(command: Command) -> Result<String, CommandError> {
+    let mut iter = command.args.iter();
+    match iter.next().unwrap().to_ascii_uppercase().as_str() {
+        "GET" => handle_topology_get(command),
+        "SET" => handle_topology_set(command),
+        unknown => Err(CommandError::UnknownCommand {
+            name: unknown.into(),
+        }),
+    }
+}

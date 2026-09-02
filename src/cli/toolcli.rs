@@ -51,7 +51,13 @@ enum ClusterCommand {
     },
 }
 
-
+#[derive(Debug)]
+struct PeerNode {
+    addr: SocketAddr,
+    max_memory: usize,
+    shard_count: usize,
+    key_slot: KeySlot,
+}
 
 fn main() {
     let cli = ToolCli::parse();
