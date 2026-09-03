@@ -12,7 +12,7 @@ use redis::Commands;
 #[test]
 fn ping_base_case() {
     let host = "127.0.0.1";
-    let port = 4449;
+    let port = 4450;
     let server_process = start_cache_server(host, port, 4, 0);
     let _process_guard = scopeguard::guard(server_process, |mut child| {
         let _ = child.kill();
@@ -27,7 +27,7 @@ fn ping_base_case() {
 #[test]
 fn ping_parallel() {
     let host = "127.0.0.1";
-    let port = 4440;
+    let port = 4451;
     let worker_count = 10;
     let pings_per_worker = 100;
     let server_process = start_cache_server(host, port, 4, 0);

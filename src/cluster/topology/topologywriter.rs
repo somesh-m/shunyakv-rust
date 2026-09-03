@@ -114,6 +114,10 @@ pub fn topology() -> TopologyHandle {
         .clone()
 }
 
+pub fn try_topology() -> Option<TopologyHandle> {
+    TOPOLOGY_HANDLE.get().cloned()
+}
+
 fn load_topology_file(path: &std::path::Path) -> Result<Topology, LoadError> {
     let contents = match read_to_string(path) {
         Ok(c) => c,

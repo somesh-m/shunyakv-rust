@@ -2,7 +2,7 @@ use log::{debug, error, info, trace, warn};
 use std::{fs::read_to_string, path::PathBuf, thread};
 use uuid::Uuid;
 
-use crate::{
+use shard_rt::{
     cluster::{
         clusterserver::admin_listen,
         topology::{
@@ -19,7 +19,8 @@ use crate::{
 };
 const TOPOLOGY_PATH: &str = "node.topology";
 const NODE_ID_PATH: &str = "node.id";
-fn init() {
+
+fn main() {
     env_logger::init();
     let topology_path = PathBuf::from(TOPOLOGY_PATH);
     let node_id_path = PathBuf::from(NODE_ID_PATH);
@@ -44,7 +45,7 @@ fn init() {
     let outcome: StartupOutcome = StartupMode::detect_mode(&config, &topology_path, &node_id_path);
 
     config.node_id = Some(
-        read_to_string(&topology_path)
+        read_to_string(&node_id_path)
             .unwrap()
             .trim()
             .parse::<Uuid>()

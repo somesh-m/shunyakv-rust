@@ -1,3 +1,4 @@
+use log::info;
 use redis_protocol::resp2::types::OwnedFrame;
 use tokio::sync::mpsc::Receiver;
 use tokio_uring::net::{TcpListener, TcpStream};
@@ -72,8 +73,8 @@ fn shard_main<F, G>(
     F: AsyncFn(Vec<String>) -> Result<String, CommandError> + Send + Sync + 'static,
     G: AsyncFn(Command) -> Result<String, CommandError> + Send + Sync + 'static,
 {
-    println!("Shard is running");
-    println!("shard={} core={}", current_shard_id(), current_core_id());
+    info!("Shard is running");
+    info!("shard={} core={}", current_shard_id(), current_core_id());
 
     let ip_addr = config.ip_addr;
     let port = config.port;
@@ -85,7 +86,7 @@ fn shard_main<F, G>(
     tokio_uring::start(async move {
         if let Some(listener) = socket::build_reuseport_listener(ip_addr.clone(), port) {
             let listener = tokio_uring::net::TcpListener::from_std(listener);
-            println!(
+            info!(
                 "Server listening on IP: {} PORT: {} Shard Id: {} Core Id: {}",
                 ip_addr,
                 port,

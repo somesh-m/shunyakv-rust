@@ -14,6 +14,13 @@ impl KeySlot {
     pub fn width(&self) -> u128 {
         self.end - self.start + 1
     }
+
+    pub fn default() -> KeySlot {
+        KeySlot {
+            start: 0,
+            end: u64::MAX as u128 + 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

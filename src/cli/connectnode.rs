@@ -4,7 +4,7 @@ use tokio::io;
 use tokio_uring::net::TcpStream;
 
 use crate::PeerNode;
-use shard_rt::{cmdline::KeySlot, nwlib::resp};
+use shard_rt::{cluster::topology::types::KeySlot, nwlib::resp};
 
 async fn connect_to_peer(addr: SocketAddr) -> io::Result<TcpStream> {
     TcpStream::connect(addr).await
@@ -35,7 +35,7 @@ async fn read_response(stream: &TcpStream) -> io::Result<Vec<String>> {
         let bytes_read = result?;
         if bytes_read == 0 {
             return Err(io::Error::new(
-                io::ErrorKindErrorKind::UnexpectedEof,
+                io::ErrorKind::UnexpectedEof,
                 "connection closed before receiving a response",
             ));
         }

@@ -2,7 +2,7 @@ mod connectnode;
 use std::net::SocketAddr;
 
 use clap::{Parser, Subcommand};
-use shard_rt::cmdline::KeySlot;
+use shard_rt::cluster::topology::types::KeySlot;
 
 #[derive(Parser, Debug)]
 #[command(name = "shunyakv-cli")]

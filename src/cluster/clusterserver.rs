@@ -1,3 +1,4 @@
+use log::info;
 use redis_protocol::resp2::types::OwnedFrame;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -21,11 +22,11 @@ const MAX_FRAME_SIZE: usize = 1024 * 1024;
 
 pub async fn admin_listen() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind("127.0.0.1:44888").await?;
-    println!("Server running on 127.0.0.1:44888");
+    info!("Server running on 127.0.0.1:44888");
 
     loop {
         let (mut stream, addr) = listener.accept().await?;
-        println!("New connection from: {}", addr);
+        info!("New connection from: {}", addr);
 
         tokio::spawn(async move {
             let mut buf = vec![0; READ_BUFFER_SIZE];
@@ -34,7 +35,7 @@ pub async fn admin_listen() -> Result<(), Box<dyn std::error::Error>> {
             loop {
                 let n = match stream.read(&mut buf).await {
                     Ok(0) => {
-                        println!("connection closed by peer");
+                        info!("connection closed by peer");
                         break;
                     }
                     Ok(n) => n,
@@ -177,11 +178,11 @@ async fn consume(command: Vec<String>) -> Result<String, CommandError> {
             let command = Command {
                 kind: CommandKind::Topology,
                 key: None,
-                args: vec![iter.next().unwrap()],
+                args: iter.collect(),
                 ownership: Ownership::Local,
             };
 
-            return handle_topology(command);
+            return handle_topology(command).await;
         }
         unknown => Err(CommandError::UnknownCommand {
             name: unknown.into(),

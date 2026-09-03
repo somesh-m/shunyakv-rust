@@ -13,7 +13,7 @@ use shard_rt::cachelib::{commands::shard, routing::shard_for_key};
 #[test]
 fn eviction_base_case() {
     let host = "127.0.0.1";
-    let port = 4449;
+    let port = 4452;
     let server_process = start_cache_server(host, port, 1, 5);
     let _process_guard = scopeguard::guard(server_process, |mut child| {
         let _ = child.kill();

@@ -45,10 +45,12 @@ pub fn key_range_for_shard(shard_id: usize, shard_count: usize) -> (u128, u128) 
 }
 
 fn configured_key_slot() -> &'static KeySlot {
-    &SYSTEM_CONFIG
+    SYSTEM_CONFIG
         .get()
         .expect("system config must be initialized before routing")
         .key_slot
+        .as_ref()
+        .expect("key slot must be initialized before routing")
 }
 
 #[cfg(test)]
@@ -58,12 +60,14 @@ mod tests {
     use super::*;
 
     fn initialize_config() {
-        SYSTEM_CONFIG.get_or_init(|| crate::cmdline::Config {
+        SYSTEM_CONFIG.get_or_init(|| crate::configreader::Config {
             shard_count: 8,
             max_memory: 1,
             host: Ipv4Addr::LOCALHOST,
             port: 4444,
-            key_slot: KeySlot::default(),
+            node_id: None,
+            is_cluster: false,
+            key_slot: Some(KeySlot::default()),
         });
     }
 

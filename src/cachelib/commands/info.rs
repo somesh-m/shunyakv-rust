@@ -1,5 +1,6 @@
 use crate::{
     cachelib::command::{Command, CommandError},
+    cluster::topology::topologywriter::try_topology,
     configreader::SYSTEM_CONFIG,
     shardrtlib::shard::{current_shard_id, get_forwarded_metrics, get_stats},
 };
@@ -37,16 +38,19 @@ pub fn handle_info(command: Command) -> Result<String, CommandError> {
 
 pub fn fetch_system_info() -> Result<String, CommandError> {
     let config = SYSTEM_CONFIG.get().ok_or(CommandError::StorageFailure)?;
+    let topology_version = try_topology()
+        .and_then(|handle| handle.snapshot())
+        .map(|topology| topology.version.to_string());
 
-    Ok(json::object! {
-        shard_count: config.shard_count,
-        max_memory: config.max_memory,
-        host: config.host.to_string(),
-        port: config.port,
-        key_start: config.key_slot.start.to_string(),
-        key_end: config.key_slot.end.to_string(),
-        node_id: config.node_id.to_string(),
-        topology_version: config.topology_version.to_string(),
-    }
-    .dump())
+    Ok(serde_json::json!({
+        "shard_count": config.shard_count,
+        "max_memory": config.max_memory,
+        "host": config.host.to_string(),
+        "port": config.port,
+        "key_start": config.key_slot.as_ref().map(|slot| slot.start.to_string()),
+        "key_end": config.key_slot.as_ref().map(|slot| slot.end.to_string()),
+        "node_id": config.node_id.as_ref().map(|node_id| node_id.to_string()),
+        "topology_version": topology_version,
+    })
+    .to_string())
 }
