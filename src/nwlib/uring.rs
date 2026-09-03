@@ -4,7 +4,7 @@ use tokio_uring::net::{TcpListener, TcpStream};
 
 use crate::{
     cachelib::command::{Command, CommandError},
-    cmdline::SYSTEM_CONFIG,
+    configreader::SYSTEM_CONFIG,
     nwlib::{
         resp::{decode_command, encode_frame, frame_into_keywords},
         socket,

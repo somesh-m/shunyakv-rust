@@ -1,8 +1,6 @@
-pub mod admin;
 pub mod cachelib;
 pub mod cluster;
 pub mod cmd;
-pub mod cmdline;
 pub mod configreader;
 pub mod crossshardhandler;
 pub mod mode;
@@ -10,5 +8,4 @@ pub mod nwlib;
 pub mod requesthandler;
 pub mod shardcommunication;
 pub mod shardrtlib;
-pub mod startup;
 pub mod utility;

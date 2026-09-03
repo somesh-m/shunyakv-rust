@@ -1,4 +1,4 @@
-use crate::cmd::CmdArgs;
+use crate::{cluster::topology::types::KeySlot, cmd::CmdArgs};
 use std::{fs, net::Ipv4Addr, sync::OnceLock};
 
 #[derive(Debug, PartialEq)]
@@ -9,7 +9,7 @@ pub struct Config {
     pub port: u16,
     pub node_id: Option<uuid::Uuid>,
     pub is_cluster: bool,
-    pub seeds: Vec<Ipv4Addr>,
+    pub key_slot: Option<KeySlot>,
 }
 
 pub enum ConfigError {
@@ -30,6 +30,7 @@ impl Config {
             port: cli.port,
             node_id: None,
             is_cluster,
+            key_slot: None,
         }
     }
 }

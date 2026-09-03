@@ -1,6 +1,6 @@
 use crate::{
     cachelib::command::{Command, CommandError},
-    cmdline::SYSTEM_CONFIG,
+    configreader::SYSTEM_CONFIG,
     shardrtlib::shard::{current_shard_id, get_forwarded_metrics, get_stats},
 };
 

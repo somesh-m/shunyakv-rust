@@ -1,6 +1,8 @@
-use std::{collections::HashMap, fs, os::unix::net::SocketAddr, path::Path};
+use std::{collections::HashMap, path::Path};
 
 use serde::{Deserialize, Serialize};
+use tokio::{fs, io::AsyncWriteExt};
+use uuid::Uuid;
 
 #[derive(Debug, PartialEq, Clone, Serialize, Deserialize)]
 pub struct KeySlot {
@@ -41,7 +43,17 @@ impl PeerType {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Topology {
     pub version: u64,
-    topology: HashMap<uuid::Uuid, PeerNode>,
+    map: HashMap<uuid::Uuid, PeerNode>,
+}
+
+impl Topology {
+    pub fn get_key_slot(&self, id: Uuid) -> KeySlot {
+        self.map.get(&id).unwrap().key_slot.clone()
+    }
+
+    pub fn get_version(&self) -> u64 {
+        self.version
+    }
 }
 
 // impl Topology {
@@ -113,7 +125,7 @@ pub async fn persist_atomic(path: &Path, topology: &Topology) -> Result<(), Topo
         .await
         .map_err(TopologyError::Io)?;
 
-    if let Some(dir) => path.parent() {
+    if let Some(dir) = path.parent() {
         let dir_file = fs::File::open(dir).await.map_err(TopologyError::Io)?;
         dir_file.sync_all().await.map_err(TopologyError::Io)?;
     }

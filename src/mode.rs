@@ -11,6 +11,31 @@ use crate::{
     },
 };
 
+/// Defines how the server should initialize during startup.
+///
+/// The startup mode is determined by whether clustering is enabled and by the
+/// availability/validity of persisted node identity and topology information.
+///
+/// # Variants
+///
+/// - `Bootstrap`
+///   Cluster mode is enabled, but no topology file exists yet.
+///   The node may be added to a cluster later; until then, it owns the entire
+///   keyspace for now.
+///
+/// - `Restart`
+///   Cluster mode is enabled and both the node ID and topology are available.
+///   The node restores its assigned keyslots from the persisted topology.
+///
+/// - `Recover`
+///   Cluster mode is enabled and the node has a valid node ID, but the local
+///   topology is missing or corrupt.
+///   The node must contact known cluster members, recover the topology, and
+///   determine its assigned keyslots.
+///
+/// - `Standalone`
+///   Cluster mode is disabled.
+///   The node operates independently and owns the entire keyspace.
 pub enum StartupMode {
     Bootstrap,
     Restart,

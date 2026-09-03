@@ -1,7 +1,7 @@
 use fnv::FnvHasher;
 use std::hash::Hasher;
 
-use crate::cmdline::{KeySlot, SYSTEM_CONFIG};
+use crate::{cluster::topology::types::KeySlot, configreader::SYSTEM_CONFIG};
 
 pub fn fnv_hash(key: &str) -> u64 {
     let mut hasher = FnvHasher::default();

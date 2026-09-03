@@ -1,9 +1,10 @@
 use std::{
     fs::read_to_string,
+    path::PathBuf,
     sync::{Arc, OnceLock},
 };
 
-use arc_swap::ArcSwap;
+use arc_swap::ArcSwapOption;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::cluster::topology::types::{Topology, TopologyError, persist_atomic};
@@ -26,7 +27,7 @@ pub(crate) enum TopologyCommand {
 
 struct TopologyActor {
     path: std::path::PathBuf,
-    current: Arc<ArcSwap<Topology>>,
+    current: Arc<ArcSwapOption<Topology>>,
     rx: mpsc::Receiver<TopologyCommand>,
 }
 
@@ -38,19 +39,20 @@ impl TopologyActor {
                     new_topology,
                     reply,
                 } => {
-                    let current_version = self.current.load().version;
-                    if new_topology.version <= current_version {
-                        let _ = reply.send(Err(TopologyError::Stale {
-                            attempted: new_topology.version,
-                            current: current_version,
-                        }));
-                        continue;
+                    if let Some(current) = self.current.load_full() {
+                        if new_topology.version <= current.version {
+                            let _ = reply.send(Err(TopologyError::Stale {
+                                attempted: new_topology.version,
+                                current: current.version,
+                            }));
+                            continue;
+                        }
                     }
 
                     let result = persist_atomic(&self.path, &new_topology).await;
                     match result {
                         Ok(()) => {
-                            self.current.store(Arc::new(new_topology));
+                            self.current.store(Some(Arc::new(new_topology)));
                             let _ = reply.send(Ok(()));
                         }
                         Err(error) => {
@@ -65,12 +67,12 @@ impl TopologyActor {
 
 #[derive(Clone)]
 pub struct TopologyHandle {
-    reader: Arc<ArcSwap<Topology>>,
+    reader: Arc<ArcSwapOption<Topology>>,
     tx: mpsc::Sender<TopologyCommand>,
 }
 
 impl TopologyHandle {
-    pub fn snapshot(&self) -> Arc<Topology> {
+    pub fn snapshot(&self) -> Option<Arc<Topology>> {
         self.reader.load_full()
     }
 
@@ -89,19 +91,8 @@ impl TopologyHandle {
 
 static TOPOLOGY_HANDLE: OnceLock<TopologyHandle> = OnceLock::new();
 
-pub async fn init_topology(path: std::path::PathBuf) -> TopologyHandle {
-    let initial = match load_topology_file(&path) {
-        Ok(topo) => topo, // restart: resume known state
-        Err(LoadError::NotFound) => match mode {
-            StartupMode::Bootstrap => bootstrap_owning_all_slots(),
-            StartupMode::Join { seeds } => cluster_meet(&seeds)
-                .await
-                .expect("could not reach any seed to join cluster"),
-        },
-        Err(LoadError::Corrupt(e)) => panic!("topology file is corrupt, refusing to guess: {e}"),
-        Err(LoadError::Io(e)) => panic!("could not read topology file: {e}"),
-    };
-    let reader = Arc::new(ArcSwap::from_pointee(initial));
+pub async fn init_topology(topology: Option<Topology>, path: PathBuf) -> TopologyHandle {
+    let reader = Arc::new(ArcSwapOption::from(topology.map(Arc::new)));
     let (tx, rx) = mpsc::channel(64); // bounded -- admin traffic isn't hot-path, small buffer is fine
 
     let actor = TopologyActor {
@@ -111,7 +102,7 @@ pub async fn init_topology(path: std::path::PathBuf) -> TopologyHandle {
     };
     tokio::spawn(actor.run());
 
-    let handle = TopologyHandle { reader, tx };
+    let handle: TopologyHandle = TopologyHandle { reader, tx };
     TOPOLOGY_HANDLE.set(handle.clone()).ok();
     handle
 }
